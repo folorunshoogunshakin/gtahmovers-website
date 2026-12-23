@@ -217,6 +217,7 @@ input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-it
   var DEFAULT_INCLUSIONS = ['Professional, WSIB registered moving crew', 'Truck sized for your move', 'Moving blankets and pads for furniture', 'Dollies, straps, hand trucks and basic furniture tools', 'Careful loading, transport and placement room by room'];
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fmtT(iso) { if (!iso) return ''; var d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleString('en-CA', { timeZone: 'America/Toronto', dateStyle: 'medium', timeStyle: 'short' }); }
   function money(c) { return (c / 100).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' }); }
   function api(path, method, body) {
     return fetch('/api/admin/' + path, { method: method || 'GET', headers: { 'Authorization': 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
@@ -276,9 +277,9 @@ input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-it
       box.innerHTML = '<h2>' + esc(c.customer.name) + ' <span class="pill ' + esc(q.quote_status) + '">' + esc(q.status_label) + '</span></h2>' +
         '<div class="small muted">' + esc(id) + ' · version ' + q.version + ' · ' + esc(c.customer.email) + ' · ' + esc(c.customer.phone || '') + '</div>' +
         '<p><b>' + esc(c.move.from.city) + ' to ' + esc(c.move.to.city) + '</b> on ' + esc(c.move.date) + '<br>Total: <b>' + total + '</b> · Deposit: <b>' + money(t.deposit_cents) + '</b> (' + Math.round(t.deposit_pct * 100) + '%)</p>' +
-        (q.accepted_at ? '<div class="okmsg"><b>Accepted</b> by ' + esc(q.accepted_name) + ' on ' + esc(q.accepted_at) + '. Next: collect the deposit, hold the date, book truck and crew.</div>' : '') +
+        (q.accepted_at ? '<div class="okmsg"><b>Accepted</b> by ' + esc(q.accepted_name) + ' on ' + esc(fmtT(q.accepted_at)) + '. Next: collect the deposit, hold the date, book truck and crew.</div>' : '') +
         declBlock(q.declaration, q.planned_items) + baselineBlock(q) + '<div class="actions">' + btns + ' <button class="btn alt" data-act="pdf" data-id="' + id + '">Download PDF</button></div><div id="detail-msg" class="small" style="margin:8px 0"></div>' +
-        '<h2 style="margin-top:16px">Activity</h2><table><tbody>' + (q.events || []).map(function (e) { return '<tr><td style="width:190px" class="small muted">' + esc(e.at) + '</td><td><b>' + esc(e.kind) + '</b> <span class="small muted">' + esc(e.detail || '') + '</span></td></tr>'; }).join('') + '</tbody></table>';
+        '<h2 style="margin-top:16px">Activity</h2><table><tbody>' + (q.events || []).map(function (e) { return '<tr><td style="width:190px" class="small muted">' + esc(fmtT(e.at)) + '</td><td><b>' + esc(e.kind) + '</b> <span class="small muted">' + esc(e.detail || '') + '</span></td></tr>'; }).join('') + '</tbody></table>';
       box.scrollIntoView({ behavior: 'smooth' });
     }).catch(function () {});
   }
@@ -291,7 +292,7 @@ input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-it
     var val = (d.valuables || []).length ? '<p style="margin:6px 0"><b>Valuables declared:</b> ' + d.valuables.map(function (v) { return esc(v.name) + (v.value ? ' ($' + v.value.toLocaleString('en-CA') + ')' : ''); }).join(', ') + '</p>' : '';
     var pk = (bx || (d.items || []).length) ? '<p style="margin:6px 0"><b>Customer packs:</b> boxes ' + esc(bx || 'none') + '; items ' + ((d.items || []).map(it).join(', ') || 'none') + '</p>' : '';
     if (!n && !val && !pk && !d.note) return '';
-    return '<details class="dd" open><summary>Customer inventory: ' + n + ' items in ' + (d.rooms || []).length + ' rooms' + (planned ? ' (you planned ' + planned + ')' : '') + (d.declared_at ? ', saved ' + esc(d.declared_at.slice(0, 16).replace('T', ' ')) + ' UTC' : '') + '</summary>' + rooms + val + pk + (d.note ? '<p style="margin:6px 0"><b>Note:</b> ' + esc(d.note) + '</p>' : '') + '</details>';
+    return '<details class="dd" open><summary>Customer inventory: ' + n + ' items in ' + (d.rooms || []).length + ' rooms' + (planned ? ' (you planned ' + planned + ')' : '') + (d.declared_at ? ', saved ' + esc(fmtT(d.declared_at)) : '') + '</summary>' + rooms + val + pk + (d.note ? '<p style="margin:6px 0"><b>Note:</b> ' + esc(d.note) + '</p>' : '') + '</details>';
   }
   function baselineBlock(q) {
     var b = q.content && q.content.baseline; if (!b) return '';
