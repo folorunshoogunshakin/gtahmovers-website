@@ -2,5 +2,7 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /thank-you
+Disallow: /admin/
+Disallow: /quote-accept
 
 Sitemap: https://gtahmovers.ca/sitemap.xml
