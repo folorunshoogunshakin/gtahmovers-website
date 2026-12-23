@@ -1,0 +1,244 @@
+// Quote and accept service. Pure orchestration: storage, mail and the clock are
+// passed in, so every rule here is testable without Cloudflare.
+
+import { QUOTE_CONFIG as Q } from "./quote-config.mjs";
+import {
+  newQuoteId, newToken, hashToken, safeEqual, TOKEN_RE, ID_RE, contentFingerprint,
+  normalizeQuoteInput, computeTotals, effectiveStatus, torontoToday, addDays, endOfDayToronto, STATUS_LABEL,
+} from "./quote-logic.mjs";
+import { renderQuotePage, renderNoticePage } from "./quote-render.mjs";
+import { quoteSentEmail, acceptedCustomerEmail, ownerAcceptedEmail, ownerMessageEmail } from "./quote-mail.mjs";
+
+const iso = (d) => d.toISOString();
+const ok = (json, status = 200) => ({ status, json });
+const bad = (message, status = 400, extra = {}) => ({ status, json: { status: "error", message, ...extra } });
+
+function parse(row) {
+  return {
+    content: JSON.parse(row.content_json),
+    totals: JSON.parse(row.totals_json),
+    terms: row.terms_json ? JSON.parse(row.terms_json) : null,
+  };
+}
+
+export function makeQuoteService({ store, mail, now = () => new Date(), rnd, baseUrl, depositInstructions = "", ownerEmail = Q.business.email }) {
+  const adminUrl = `${baseUrl}/admin/quotes.html`;
+
+  async function event(quote_id, kind, ctx = {}, detail = null) {
+    try { await store.addEvent({ quote_id, at: iso(now()), kind, ip: ctx.ip, ua: ctx.ua && ctx.ua.slice(0, 200), detail }); } catch { /* never block the main action */ }
+  }
+
+  async function freshId() {
+    for (let i = 0; i < 5; i++) {
+      const id = newQuoteId(rnd);
+      if (!(await store.get(id))) return id;
+    }
+    throw new Error("could not allocate a quote id");
+  }
+
+  // ---------- admin ----------
+  async function saveDraft(raw) {
+    const n = normalizeQuoteInput(raw, { now: now() });
+    if (!n.ok) return bad("Please fix the highlighted problems.", 400, { errors: n.errors });
+    const t = iso(now());
+    const fields = {
+      lead_id: n.content.lead_id, customer_name: n.content.customer.name, customer_email: n.content.customer.email, customer_phone: n.content.customer.phone || null,
+      move_date: n.content.move.date, valid_until: n.content.valid_until,
+      content_json: JSON.stringify(n.content), totals_json: JSON.stringify(n.totals),
+      total_cents: n.totals.headline_cents, deposit_cents: n.totals.deposit_cents, updated_at: t,
+    };
+    if (raw && raw.id) {
+      if (!ID_RE.test(raw.id)) return bad("Unknown quote.", 404);
+      const row = await store.get(raw.id);
+      if (!row) return bad("Unknown quote.", 404);
+      if (row.status !== "draft") return bad("Only drafts can be edited. Use Revise to make a new version.", 409);
+      await store.update(raw.id, fields);
+      return ok({ status: "ok", id: raw.id, totals: n.totals });
+    }
+    const id = await freshId();
+    await store.insert({ id, version: 1, status: "draft", created_at: t, ...fields });
+    await event(id, "created");
+    return ok({ status: "ok", id, totals: n.totals }, 201);
+  }
+
+  function previewHtml(raw) {
+    const n = normalizeQuoteInput(raw, { now: now() });
+    if (!n.ok) return bad("Please fix the highlighted problems.", 400, { errors: n.errors });
+    const html = renderQuotePage({ id: (raw && raw.id) || "qt_preview", version: 1, status: "sent", content: n.content, totals: n.totals, terms: Q.terms, today: torontoToday(now()), preview: true });
+    return ok({ status: "ok", html, totals: n.totals });
+  }
+
+  async function send(id, ctx = {}) {
+    if (!ID_RE.test(id || "")) return bad("Unknown quote.", 404);
+    const row = await store.get(id);
+    if (!row) return bad("Unknown quote.", 404);
+    if (!["draft", "sent", "viewed"].includes(row.status)) return bad(`A ${row.status} quote cannot be sent. Use Revise to make a new version.`, 409);
+    const today = torontoToday(now());
+    if (row.valid_until < today) return bad("This quote's valid-until date has passed. Use Revise to make a new version with a new date.", 409);
+
+    const token = newToken(rnd);
+    const fields = { token_hash: await hashToken(token), updated_at: iso(now()) };
+    let { content, totals, terms } = parse(row);
+    if (row.status === "draft") {
+      const n = normalizeQuoteInput(content, { now: now() });
+      if (!n.ok) return bad("Please fix the problems before sending.", 400, { errors: n.errors });
+      content = n.content; totals = n.totals;
+      terms = { version: Q.terms.version, acceptanceText: Q.terms.acceptanceText, points: Q.terms.points.map((p) => ({ title: p.title, body: p.body.replace("{refundHours}", String(Q.deposit.refundableUntilHours)) })) };
+      Object.assign(fields, {
+        status: "sent", sent_at: iso(now()), content_json: JSON.stringify(content), totals_json: JSON.stringify(totals), terms_json: JSON.stringify(terms),
+        content_hash: await contentFingerprint({ content, totals, terms }), total_cents: totals.headline_cents, deposit_cents: totals.deposit_cents,
+      });
+      if (row.parent_id) {
+        const parent = await store.get(row.parent_id);
+        if (parent && ["sent", "viewed"].includes(parent.status)) {
+          await store.update(parent.id, { status: "superseded", superseded_by: id, updated_at: iso(now()) });
+          await event(parent.id, "superseded", ctx, id);
+        }
+      }
+    }
+    const link = `${baseUrl}/quote-accept?id=${id}&token=${token}`;
+    const email = quoteSentEmail({ content, totals, id, link, version: row.version });
+    const res = await mail({ to: content.customer.email, bcc: ownerEmail, replyTo: ownerEmail, ...email });
+    fields.email_status = res.ok ? "sent" : "failed:" + res.reason;
+    await store.update(id, fields);
+    await event(id, res.ok ? "sent" : "email_failed", ctx, row.status === "draft" ? "first send" : "resend with new link");
+    return ok({ status: "ok", id, link, emailed: !!res.ok, email_reason: res.ok ? null : res.reason });
+  }
+
+  async function withdraw(id, ctx = {}) {
+    const row = ID_RE.test(id || "") ? await store.get(id) : null;
+    if (!row) return bad("Unknown quote.", 404);
+    if (!["draft", "sent", "viewed"].includes(row.status)) return bad(`A ${row.status} quote cannot be withdrawn.`, 409);
+    await store.update(id, { status: "withdrawn", withdrawn_at: iso(now()), updated_at: iso(now()) });
+    await event(id, "withdrawn", ctx);
+    return ok({ status: "ok" });
+  }
+
+  async function revise(id, ctx = {}) {
+    const row = ID_RE.test(id || "") ? await store.get(id) : null;
+    if (!row) return bad("Unknown quote.", 404);
+    if (row.status === "draft") return bad("This is already a draft. Edit it directly.", 409);
+    if (row.status === "accepted") return bad("An accepted quote cannot be revised here. Agree any change with the customer and create a new quote.", 409);
+    if (row.superseded_by) return bad("This quote was already replaced by a newer version.", 409);
+    const { content } = parse(row);
+    content.valid_until = addDays(torontoToday(now()), Q.defaultValidDays);
+    const n = normalizeQuoteInput(content, { now: now() });
+    const newId = await freshId();
+    const t = iso(now());
+    const c = n.ok ? n.content : content;
+    const totals = n.ok ? n.totals : computeTotals(content.pricing, content.move.date, content.deposit_pct);
+    await store.insert({
+      id: newId, version: row.version + 1, parent_id: row.id, status: "draft", lead_id: row.lead_id,
+      customer_name: c.customer.name, customer_email: c.customer.email, customer_phone: c.customer.phone || null,
+      move_date: c.move.date, valid_until: c.valid_until, content_json: JSON.stringify(c), totals_json: JSON.stringify(totals),
+      total_cents: totals.headline_cents, deposit_cents: totals.deposit_cents, created_at: t, updated_at: t,
+    });
+    await event(row.id, "revised", ctx, newId);
+    await event(newId, "created", ctx, "revision of " + row.id);
+    return ok({ status: "ok", id: newId }, 201);
+  }
+
+  async function getAdmin(id) {
+    const row = ID_RE.test(id || "") ? await store.get(id) : null;
+    if (!row) return bad("Unknown quote.", 404);
+    const { content, totals } = parse(row);
+    const status = effectiveStatus(row, now());
+    return ok({
+      status: "ok", id, version: row.version, parent_id: row.parent_id, superseded_by: row.superseded_by, quote_status: status, status_label: STATUS_LABEL[status],
+      content, totals, sent_at: row.sent_at, first_viewed_at: row.first_viewed_at, view_count: row.view_count, accepted_at: row.accepted_at,
+      accepted_name: row.accepted_name, email_status: row.email_status, events: await store.events(id),
+    });
+  }
+
+  async function list() {
+    const rows = await store.list(150);
+    return ok({ status: "ok", quotes: rows.map((r) => ({ ...r, quote_status: effectiveStatus(r, now()), status_label: STATUS_LABEL[effectiveStatus(r, now())] })) });
+  }
+
+  async function leads() {
+    return ok({ status: "ok", leads: await store.recentLeads(40) });
+  }
+
+  // ---------- customer ----------
+  async function checkToken(id, token, ctx) {
+    const since = iso(new Date(now().getTime() - 3600 * 1000));
+    if (ctx.ip && (await store.countEvents({ kind: "bad_token", ip: ctx.ip, since })) >= 30) return { tooMany: true };
+    const idOk = ID_RE.test(id || "");
+    const tokOk = TOKEN_RE.test(token || "");
+    const row = idOk && tokOk ? await store.get(id) : null;
+    const probe = await hashToken(tokOk ? token : "x".repeat(32)); // same work whether or not the quote exists
+    if (!row || !row.token_hash || row.status === "draft" || !safeEqual(probe, row.token_hash)) {
+      await event(idOk ? id : null, "bad_token", ctx);
+      return { invalid: true };
+    }
+    return { row };
+  }
+
+  async function viewPage({ id, token }, ctx = {}, nonce = "") {
+    const c = await checkToken(id, token, ctx);
+    if (c.tooMany) return { status: 429, html: renderNoticePage({ heading: "Too many attempts", body: "Please wait a little while and try again, or call us.", nonce }) };
+    if (c.invalid) return { status: 404, html: renderNoticePage({ heading: "We could not open this quote", body: "The link may be incomplete, or it may have been replaced by a newer email from us. Please check your latest email, or call us and we will help.", nonce }) };
+    const row = c.row;
+    const status = effectiveStatus(row, now());
+    if (status === "sent" || status === "viewed") {
+      const recent = row.last_viewed_at && now().getTime() - Date.parse(row.last_viewed_at) < 5 * 60 * 1000;
+      await store.markViewed(row.id, iso(now()), !row.first_viewed_at);
+      if (!recent) await event(row.id, "viewed", ctx);
+    }
+    const { content, totals, terms } = parse(row);
+    const html = renderQuotePage({
+      id: row.id, version: row.version, status: status === "sent" ? "viewed" : status, content, totals, terms, today: torontoToday(now()),
+      acceptedName: row.accepted_name, acceptedAt: row.accepted_at, depositInstructions,
+    }, { nonce });
+    return { status: 200, html };
+  }
+
+  async function accept({ id, token, name, agree }, ctx = {}) {
+    const c = await checkToken(id, token, ctx);
+    if (c.tooMany) return bad("Too many attempts. Please call us.", 429);
+    if (c.invalid) return bad("This link is not valid. Please check your latest email or call us.", 404);
+    const row = c.row;
+    if (row.status === "accepted") return ok({ status: "ok", already: true });
+    const eff = effectiveStatus(row, now());
+    if (eff === "expired") return bad("This quote has expired. Please call us and we will refresh it.", 409);
+    if (eff !== "sent" && eff !== "viewed") return bad("This quote can no longer be accepted online. Please call us.", 409);
+    const typed = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+    if (typed.length < 3 || typed.length > 120 || !typed.includes(" ")) return bad("Please type your full name, first and last.", 400);
+    if (agree !== true) return bad("Please confirm you have read the quote and terms.", 400);
+
+    const { content, totals, terms } = parse(row);
+    const hash = await contentFingerprint({ content, totals, terms });
+    if (row.content_hash && hash !== row.content_hash) {
+      await event(row.id, "integrity_error", ctx);
+      return bad("We could not verify this quote. Please call us.", 409);
+    }
+    const at = iso(now());
+    const done = await store.accept(row.id, { at, name: typed, ip: ctx.ip || null, ua: ctx.ua ? ctx.ua.slice(0, 200) : null, terms_version: terms ? terms.version : Q.terms.version, hash });
+    if (!done) return ok({ status: "ok", already: true });
+    await event(row.id, "accepted", ctx, typed);
+
+    const link = `${baseUrl}/quote-accept?id=${row.id}&token=${token}`;
+    const cust = await mail({ to: content.customer.email, replyTo: ownerEmail, ...acceptedCustomerEmail({ content, totals, id: row.id, link, acceptedName: typed, acceptedAt: at, depositInstructions }) });
+    const own = await mail({ to: ownerEmail, replyTo: content.customer.email, ...ownerAcceptedEmail({ content, totals, id: row.id, acceptedName: typed, acceptedAt: at, ip: ctx.ip, adminUrl }) });
+    if (!cust.ok || !own.ok) await event(row.id, "email_failed", ctx, `customer:${cust.ok ? "ok" : cust.reason} owner:${own.ok ? "ok" : own.reason}`);
+    return ok({ status: "ok" });
+  }
+
+  async function message({ id, token, message: msg }, ctx = {}) {
+    const c = await checkToken(id, token, ctx);
+    if (c.tooMany) return bad("Too many attempts. Please call us.", 429);
+    if (c.invalid) return bad("This link is not valid. Please check your latest email or call us.", 404);
+    const text = typeof msg === "string" ? msg.trim() : "";
+    if (text.length < 3) return bad("Please type your message.", 400);
+    if (text.length > 1500) return bad("Please keep the message under 1,500 characters, or call us.", 400);
+    const since = iso(new Date(now().getTime() - 3600 * 1000));
+    if (ctx.ip && (await store.countEvents({ kind: "message", ip: ctx.ip, since })) >= 8) return bad("Too many messages. Please call us.", 429);
+    const { content } = parse(c.row);
+    await event(c.row.id, "message", ctx, text);
+    const res = await mail({ to: ownerEmail, replyTo: content.customer.email, ...ownerMessageEmail({ content, id: c.row.id, message: text, adminUrl }) });
+    if (!res.ok) await event(c.row.id, "email_failed", ctx, "owner message: " + res.reason);
+    return ok({ status: "ok" });
+  }
+
+  return { saveDraft, previewHtml, send, withdraw, revise, getAdmin, list, leads, viewPage, accept, message };
+}

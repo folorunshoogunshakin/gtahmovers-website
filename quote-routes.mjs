@@ -1,0 +1,89 @@
+// HTTP layer for quotes: routing, auth, headers. Returns a Response, or null when
+// the request is not a quote route (so worker.mjs can carry on).
+
+import { d1QuoteStore } from "./quote-store.mjs";
+import { makeQuoteService } from "./quote-handler.mjs";
+import { makeQuoteMailer } from "./quote-mail.mjs";
+import { safeEqual } from "./quote-logic.mjs";
+
+const BASE_HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow, noarchive" };
+
+const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", ...BASE_HEADERS } });
+
+async function readJson(request, max = 60000) {
+  const text = await request.text();
+  if (text.length > max) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+function nonceValue() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...b)).replace(/[^A-Za-z0-9]/g, "");
+}
+
+function htmlResponse(html, status, nonce) {
+  const csp = `default-src 'none'; img-src 'self' data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`;
+  return new Response(html, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": csp, "X-Frame-Options": "DENY", ...BASE_HEADERS } });
+}
+
+export function serviceFor(env, request) {
+  const origin = env.PUBLIC_BASE_URL || new URL(request.url).origin;
+  return makeQuoteService({
+    store: d1QuoteStore(env.DB),
+    mail: makeQuoteMailer(env),
+    baseUrl: origin.replace(/\/$/, ""),
+    depositInstructions: env.DEPOSIT_INSTRUCTIONS || "",
+    ownerEmail: env.NOTIFY_TO || "buz@gtahmovers.ca",
+  });
+}
+
+export async function handleQuoteRoutes(request, env, url) {
+  const p = url.pathname;
+  const isCustomerPage = p === "/quote-accept";
+  const isCustomerApi = p === "/api/quote/accept" || p === "/api/quote/message";
+  const isAdminApi = p.startsWith("/api/admin/");
+  if (!isCustomerPage && !isCustomerApi && !isAdminApi) return null;
+
+  const ctx = { ip: request.headers.get("CF-Connecting-IP"), ua: request.headers.get("User-Agent") };
+
+  if (isCustomerPage) {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    const nonce = nonceValue();
+    const svc = serviceFor(env, request);
+    const r = await svc.viewPage({ id: url.searchParams.get("id"), token: url.searchParams.get("token") }, ctx, nonce);
+    return htmlResponse(r.html, r.status, nonce);
+  }
+
+  if (isCustomerApi) {
+    if (request.method !== "POST") return json({ status: "error", message: "Method not allowed" }, 405);
+    const body = await readJson(request, 6000);
+    if (!body) return json({ status: "error", message: "Bad request" }, 400);
+    const svc = serviceFor(env, request);
+    const r = p.endsWith("/accept") ? await svc.accept(body, ctx) : await svc.message(body, ctx);
+    return json(r.json, r.status);
+  }
+
+  // Admin: shared secret in the Authorization header. Uses ADMIN_TOKEN if set, otherwise EXPORT_TOKEN.
+  const secret = env.ADMIN_TOKEN || env.EXPORT_TOKEN;
+  const auth = request.headers.get("Authorization") || "";
+  if (!secret || !safeEqual(auth, `Bearer ${secret}`)) return json({ status: "error", message: "Unauthorized" }, 401);
+
+  const svc = serviceFor(env, request);
+  const parts = p.replace("/api/admin/", "").split("/").filter(Boolean); // ["quotes", id?, action?]
+  const m = request.method;
+  let r;
+  if (parts[0] === "leads" && m === "GET") r = await svc.leads();
+  else if (parts[0] === "quotes" && parts.length === 1 && m === "GET") r = await svc.list();
+  else if (parts[0] === "quotes" && parts.length === 1 && m === "POST") {
+    const body = await readJson(request);
+    r = body ? await svc.saveDraft(body) : { status: 400, json: { status: "error", message: "Bad request" } };
+  } else if (parts[0] === "quotes" && parts[1] === "preview" && m === "POST") {
+    const body = await readJson(request);
+    r = body ? svc.previewHtml(body) : { status: 400, json: { status: "error", message: "Bad request" } };
+  } else if (parts[0] === "quotes" && parts.length === 2 && m === "GET") r = await svc.getAdmin(parts[1]);
+  else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "send") r = await svc.send(parts[1], ctx);
+  else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "withdraw") r = await svc.withdraw(parts[1], ctx);
+  else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "revise") r = await svc.revise(parts[1], ctx);
+  else r = { status: 404, json: { status: "not_found" } };
+  return json(r.json, r.status);
+}
