@@ -7,6 +7,7 @@
 import { handleEstimateWithRoutes, resolveRouteKm } from "./routes.mjs";
 import { handleLeadRequest, leadsToCsv } from "./lead-handler.mjs";
 import { makeNotifier } from "./notify.mjs";
+import { handleQuoteRoutes } from "./quote-routes.mjs";
 
 const json = (obj, status = 200, extra = {}) =>
   new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...extra } });
@@ -87,6 +88,10 @@ function routeDeps(env, request, extra = {}) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    // Final quotes: customer accept page, accept API, and the admin API.
+    const quoteResponse = await handleQuoteRoutes(request, env, url);
+    if (quoteResponse) return quoteResponse;
 
     if (url.pathname === "/api/estimate" && request.method === "POST") {
       const { httpStatus, json: out } = await handleEstimateWithRoutes(await readJson(request), routeDeps(env, request));
