@@ -4,10 +4,11 @@
 import { QUOTE_CONFIG as Q } from "./quote-config.mjs";
 import {
   newQuoteId, newToken, hashToken, safeEqual, TOKEN_RE, ID_RE, contentFingerprint,
-  normalizeQuoteInput, computeTotals, effectiveStatus, torontoToday, addDays, endOfDayToronto, STATUS_LABEL,
+  normalizeQuoteInput, normalizeDeclaration, declarationIsEmpty, computeTotals, effectiveStatus, torontoToday, addDays, endOfDayToronto, STATUS_LABEL,
 } from "./quote-logic.mjs";
 import { renderQuotePage, renderNoticePage } from "./quote-render.mjs";
-import { quoteSentEmail, acceptedCustomerEmail, ownerAcceptedEmail, ownerMessageEmail } from "./quote-mail.mjs";
+import { quoteSentEmail, acceptedCustomerEmail, ownerAcceptedEmail, ownerMessageEmail, ownerPackingEmail } from "./quote-mail.mjs";
+import { buildQuotePdf, pdfToBase64 } from "./quote-pdf.mjs";
 
 const iso = (d) => d.toISOString();
 const ok = (json, status = 200) => ({ status, json });
@@ -146,7 +147,7 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return ok({
       status: "ok", id, version: row.version, parent_id: row.parent_id, superseded_by: row.superseded_by, quote_status: status, status_label: STATUS_LABEL[status],
       content, totals, sent_at: row.sent_at, first_viewed_at: row.first_viewed_at, view_count: row.view_count, accepted_at: row.accepted_at,
-      accepted_name: row.accepted_name, email_status: row.email_status, events: await store.events(id),
+      accepted_name: row.accepted_name, email_status: row.email_status, declaration: await latestDeclaration(id), events: await store.events(id),
     });
   }
 
@@ -160,6 +161,23 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
   }
 
   // ---------- customer ----------
+  async function latestDeclaration(id) {
+    try {
+      const evs = await store.events(id);
+      for (let i = evs.length - 1; i >= 0; i--) if (evs[i].kind === "packing_declared") {
+        const j = JSON.parse(evs[i].detail);
+        return normalizeDeclaration({ boxes: j.boxes, items_text: (j.items || []).map((x) => x.name + (x.qty > 1 ? " x" + x.qty : "")).join("\n"), note: j.note });
+      }
+    } catch { /* no declaration */ }
+    return null;
+  }
+
+  function pdfFor(row, declaration) {
+    const { content, totals, terms } = parse(row);
+    const accepted = row.status === "accepted" ? { name: row.accepted_name, at: row.accepted_at, ip: row.accepted_ip, hash: row.accepted_hash, terms_version: row.accepted_terms_version } : null;
+    return buildQuotePdf({ id: row.id, version: row.version, content, totals, terms, accepted, declaration });
+  }
+
   async function checkToken(id, token, ctx) {
     const since = iso(new Date(now().getTime() - 3600 * 1000));
     if (ctx.ip && (await store.countEvents({ kind: "bad_token", ip: ctx.ip, since })) >= 30) return { tooMany: true };
@@ -186,9 +204,11 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
       if (!recent) await event(row.id, "viewed", ctx);
     }
     const { content, totals, terms } = parse(row);
+    const declaration = await latestDeclaration(row.id);
     const html = renderQuotePage({
       id: row.id, version: row.version, status: status === "sent" ? "viewed" : status, content, totals, terms, today: torontoToday(now()),
-      acceptedName: row.accepted_name, acceptedAt: row.accepted_at, depositInstructions,
+      acceptedName: row.accepted_name, acceptedAt: row.accepted_at, depositInstructions, declaration,
+      pdfUrl: `/quote-accept/pdf?id=${row.id}&token=${token}`,
     }, { nonce });
     return { status: 200, html };
   }
@@ -218,8 +238,14 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     await event(row.id, "accepted", ctx, typed);
 
     const link = `${baseUrl}/quote-accept?id=${row.id}&token=${token}`;
-    const cust = await mail({ to: content.customer.email, replyTo: ownerEmail, ...acceptedCustomerEmail({ content, totals, id: row.id, link, acceptedName: typed, acceptedAt: at, depositInstructions }) });
-    const own = await mail({ to: ownerEmail, replyTo: content.customer.email, ...ownerAcceptedEmail({ content, totals, id: row.id, acceptedName: typed, acceptedAt: at, ip: ctx.ip, adminUrl }) });
+    const declaration = await latestDeclaration(row.id);
+    let attachments;
+    try {
+      const fresh = { ...row, status: "accepted", accepted_name: typed, accepted_at: at, accepted_ip: ctx.ip || null, accepted_hash: hash, accepted_terms_version: terms ? terms.version : Q.terms.version };
+      attachments = [{ filename: `GTAH-Movers-Quote-${row.id}.pdf`, content: pdfToBase64(pdfFor(fresh, declaration)) }];
+    } catch (e) { await event(row.id, "pdf_failed", ctx, String(e && e.message).slice(0, 200)); }
+    const cust = await mail({ to: content.customer.email, replyTo: ownerEmail, attachments, ...acceptedCustomerEmail({ content, totals, id: row.id, link, acceptedName: typed, acceptedAt: at, depositInstructions }) });
+    const own = await mail({ to: ownerEmail, replyTo: content.customer.email, attachments, ...ownerAcceptedEmail({ content, totals, id: row.id, acceptedName: typed, acceptedAt: at, ip: ctx.ip, adminUrl, declaration }) });
     if (!cust.ok || !own.ok) await event(row.id, "email_failed", ctx, `customer:${cust.ok ? "ok" : cust.reason} owner:${own.ok ? "ok" : own.reason}`);
     return ok({ status: "ok" });
   }
@@ -240,5 +266,39 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return ok({ status: "ok" });
   }
 
-  return { saveDraft, previewHtml, send, withdraw, revise, getAdmin, list, leads, viewPage, accept, message };
+  async function packing({ id, token, boxes, items_text, note }, ctx = {}) {
+    const c = await checkToken(id, token, ctx);
+    if (c.tooMany) return bad("Too many attempts. Please call us.", 429);
+    if (c.invalid) return bad("This link is not valid. Please check your latest email or call us.", 404);
+    const row = c.row;
+    if (row.status === "withdrawn" || row.status === "superseded") return bad("This quote can no longer be changed online. Please call us.", 409);
+    const since = iso(new Date(now().getTime() - 3600 * 1000));
+    if (ctx.ip && (await store.countEvents({ kind: "packing_declared", ip: ctx.ip, since })) >= 20) return bad("Too many updates. Please call us.", 429);
+    const declaration = normalizeDeclaration({ boxes, items_text, note });
+    await event(row.id, "packing_declared", ctx, JSON.stringify(declaration));
+    if (row.status === "accepted" && !declarationIsEmpty(declaration)) {
+      const { content } = parse(row);
+      const res = await mail({ to: ownerEmail, replyTo: content.customer.email, ...ownerPackingEmail({ content, id: row.id, declaration, adminUrl }) });
+      if (!res.ok) await event(row.id, "email_failed", ctx, "owner packing: " + res.reason);
+    }
+    return ok({ status: "ok", declaration });
+  }
+
+  async function pdf({ id, token }, ctx = {}) {
+    const c = await checkToken(id, token, ctx);
+    if (c.tooMany) return { status: 429 };
+    if (c.invalid) return { status: 404 };
+    const eff = row_status(c.row);
+    if (!["sent", "viewed", "accepted"].includes(eff)) return { status: 409 };
+    return { status: 200, bytes: pdfFor(c.row, await latestDeclaration(c.row.id)), filename: `GTAH-Movers-Quote-${c.row.id}.pdf` };
+  }
+  const row_status = (row) => (row.status === "accepted" ? "accepted" : effectiveStatus(row, now()));
+
+  async function adminPdf(id) {
+    const row = ID_RE.test(id || "") ? await store.get(id) : null;
+    if (!row) return { status: 404 };
+    return { status: 200, bytes: pdfFor(row, await latestDeclaration(row.id)), filename: `GTAH-Movers-Quote-${row.id}.pdf` };
+  }
+
+  return { saveDraft, previewHtml, send, withdraw, revise, getAdmin, list, leads, viewPage, accept, message, packing, pdf, adminPdf };
 }

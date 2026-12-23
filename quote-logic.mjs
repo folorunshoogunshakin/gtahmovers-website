@@ -203,9 +203,10 @@ export function normalizeQuoteInput(raw, { now = new Date() } = {}) {
   const inventory = [];
   for (const room of Array.isArray(r.inventory) ? r.inventory.slice(0, 25) : []) {
     const name = str(room && room.room, 60);
-    const items = list(room && room.items, 120, 80);
+    const items = normalizeItems(room && room.items, 120);
     if (name && items.length) inventory.push({ room: name, items });
   }
+  const boxes = normalizeBoxes(r.boxes);
 
   let validUntil = str(r.valid_until, 10);
   if (!validUntil) validUntil = addDays(torontoToday(now), Q.defaultValidDays);
@@ -229,6 +230,7 @@ export function normalizeQuoteInput(raw, { now = new Date() } = {}) {
     special_items: list(r.special_items, 30, 120),
     extras: list(r.extras, 20, 200),
     inventory,
+    boxes,
     message: str(r.message, 1200),
     valid_until: validUntil,
   };
@@ -243,6 +245,67 @@ export function normalizeQuoteInput(raw, { now = new Date() } = {}) {
 // ---------- status ----------
 // Stored status: draft | sent | viewed | accepted | withdrawn | superseded
 // Shown status adds "expired" for open quotes past their date.
+
+// ---------- inventory, boxes and the customer's packing declaration ----------
+export const BOX_SIZES = [["small", "Small"], ["medium", "Medium"], ["large", "Large"], ["wardrobe", "Wardrobe"]];
+const cleanInt = (v, max) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, max) : 0; };
+
+// "Lamp x2" or "Lamp ×2" -> { name: "Lamp", qty: 2 }. Anything else is one item.
+export function parseItemToken(text) {
+  const t = str(text, 120);
+  if (!t) return null;
+  const m = t.match(/^(.*?)\s*[x\u00D7]\s*(\d{1,3})$/i);
+  const name = str(m ? m[1] : t, 80);
+  return name ? { name, qty: m ? Math.max(1, +m[2]) : 1 } : null;
+}
+
+// Accepts strings or { name, qty, by }. by is "us" (we pack) or "you" (customer packs).
+export function normalizeItems(v, maxItems = 120) {
+  const out = [];
+  for (const it of Array.isArray(v) ? v.slice(0, maxItems) : []) {
+    if (typeof it === "string") { const p = parseItemToken(it); if (p) out.push({ ...p, by: "us" }); continue; }
+    const name = str(it && it.name, 80);
+    if (name) out.push({ name, qty: cleanInt(it.qty, 999) || 1, by: it.by === "you" ? "you" : "us" });
+  }
+  return out;
+}
+
+// [{ size, we, you }] for sizes with a non-zero count. we = boxes we pack, you = boxes the customer packs.
+export function normalizeBoxes(v) {
+  const out = [];
+  for (const [key] of BOX_SIZES) {
+    const row = (Array.isArray(v) ? v : []).find((b) => b && b.size === key);
+    const we = cleanInt(row && row.we, 999), you = cleanInt(row && row.you, 999);
+    if (we || you) out.push({ size: key, we, you });
+  }
+  return out;
+}
+
+export function inventoryCounts(inventory = []) {
+  let items = 0, you = 0;
+  for (const r of inventory) for (const i of r.items) { const q = typeof i === "string" ? 1 : i.qty || 1; items += q; if (i && i.by === "you") you += q; }
+  return { rooms: inventory.length, items, you_items: you, we_items: items - you };
+}
+
+export function boxTotals(boxes = []) {
+  return boxes.reduce((a, b) => ({ we: a.we + (b.we || 0), you: a.you + (b.you || 0) }), { we: 0, you: 0 });
+}
+
+// What the customer tells us on the page: boxes they will pack and other items they will pack.
+export function normalizeDeclaration(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const boxes = {};
+  for (const [key] of BOX_SIZES) boxes[key] = cleanInt(r.boxes && r.boxes[key], 500);
+  const items = [];
+  for (const line of String(typeof r.items_text === "string" ? r.items_text.slice(0, 4000) : "").split(/[\n,;]+/)) {
+    const p = parseItemToken(line);
+    if (p) items.push(p);
+    if (items.length >= 80) break;
+  }
+  return { boxes, items, note: str(r.note, 500) };
+}
+export const declarationIsEmpty = (d) => !d || (!d.items.length && !Object.values(d.boxes).some(Boolean) && !d.note);
+
 export function effectiveStatus(row, now = new Date()) {
   if (row.status === "sent" || row.status === "viewed") {
     if (now > endOfDayToronto(row.valid_until)) return "expired";

@@ -26,6 +26,11 @@ function htmlResponse(html, status, nonce) {
   return new Response(html, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": csp, "X-Frame-Options": "DENY", ...BASE_HEADERS } });
 }
 
+function pdfResponse(r) {
+  if (r.status !== 200) return new Response("This document is not available. Please check your latest email or call us.", { status: r.status, headers: { "Content-Type": "text/plain; charset=utf-8", ...BASE_HEADERS } });
+  return new Response(r.bytes, { status: 200, headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${r.filename}"`, ...BASE_HEADERS } });
+}
+
 export function serviceFor(env, request) {
   const origin = env.PUBLIC_BASE_URL || new URL(request.url).origin;
   return makeQuoteService({
@@ -40,9 +45,10 @@ export function serviceFor(env, request) {
 export async function handleQuoteRoutes(request, env, url) {
   const p = url.pathname;
   const isCustomerPage = p === "/quote-accept";
-  const isCustomerApi = p === "/api/quote/accept" || p === "/api/quote/message";
+  const isCustomerPdf = p === "/quote-accept/pdf";
+  const isCustomerApi = p === "/api/quote/accept" || p === "/api/quote/message" || p === "/api/quote/packing";
   const isAdminApi = p.startsWith("/api/admin/");
-  if (!isCustomerPage && !isCustomerApi && !isAdminApi) return null;
+  if (!isCustomerPage && !isCustomerPdf && !isCustomerApi && !isAdminApi) return null;
 
   const ctx = { ip: request.headers.get("CF-Connecting-IP"), ua: request.headers.get("User-Agent") };
 
@@ -54,12 +60,18 @@ export async function handleQuoteRoutes(request, env, url) {
     return htmlResponse(r.html, r.status, nonce);
   }
 
+  if (isCustomerPdf) {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    const r = await serviceFor(env, request).pdf({ id: url.searchParams.get("id"), token: url.searchParams.get("token") }, ctx);
+    return pdfResponse(r);
+  }
+
   if (isCustomerApi) {
     if (request.method !== "POST") return json({ status: "error", message: "Method not allowed" }, 405);
-    const body = await readJson(request, 6000);
+    const body = await readJson(request, p.endsWith("/packing") ? 14000 : 6000);
     if (!body) return json({ status: "error", message: "Bad request" }, 400);
     const svc = serviceFor(env, request);
-    const r = p.endsWith("/accept") ? await svc.accept(body, ctx) : await svc.message(body, ctx);
+    const r = p.endsWith("/accept") ? await svc.accept(body, ctx) : p.endsWith("/packing") ? await svc.packing(body, ctx) : await svc.message(body, ctx);
     return json(r.json, r.status);
   }
 
@@ -80,7 +92,8 @@ export async function handleQuoteRoutes(request, env, url) {
   } else if (parts[0] === "quotes" && parts[1] === "preview" && m === "POST") {
     const body = await readJson(request);
     r = body ? svc.previewHtml(body) : { status: 400, json: { status: "error", message: "Bad request" } };
-  } else if (parts[0] === "quotes" && parts.length === 2 && m === "GET") r = await svc.getAdmin(parts[1]);
+  } else if (parts[0] === "quotes" && parts.length === 3 && m === "GET" && parts[2] === "pdf") return pdfResponse(await svc.adminPdf(parts[1]));
+  else if (parts[0] === "quotes" && parts.length === 2 && m === "GET") r = await svc.getAdmin(parts[1]);
   else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "send") r = await svc.send(parts[1], ctx);
   else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "withdraw") r = await svc.withdraw(parts[1], ctx);
   else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "revise") r = await svc.revise(parts[1], ctx);

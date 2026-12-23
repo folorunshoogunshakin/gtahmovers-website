@@ -31,7 +31,7 @@ export function quoteSentEmail({ content: c, totals: t, id, link, version }) {
     `Deposit to hold your date: ${money(t.deposit_cents)}`, "",
     "View the full quote and accept it online:", link, "",
     `This quote is open until ${formatDateLong(c.valid_until)}.`, "",
-    `Questions? Call or text ${Q.business.phones[0]}, or just reply to this email.`, "", `${Q.business.name}`,
+    `Questions? Call or text ${Q.business.phones.join(" or ")}, or just reply to this email.`, "", `${Q.business.name}`,
   ].join("\n");
   const html = shell(`<p style="font-size:18px;margin:0 0 12px"><b>Hi ${h(fn)},</b></p>
 <p style="margin:0 0 18px;line-height:1.55">${version > 1 ? "Here is your <b>updated</b> quote. It replaces the earlier one." : "Thanks for the details. Your quote is ready."}</p>
@@ -43,7 +43,7 @@ export function quoteSentEmail({ content: c, totals: t, id, link, version }) {
 <div style="font-size:14px;margin-top:10px">Deposit to hold your date: <b>${h(money(t.deposit_cents))}</b></div></td></tr></table>
 <p style="margin:24px 0">${btn(link, "View and accept your quote")}</p>
 <p style="margin:0 0 6px;font-size:14px;color:#56625B">Open until ${h(formatDateLong(c.valid_until))}. The page lists everything included, what could change the price, and how payment works.</p>
-<p style="margin:14px 0 0;font-size:14px;color:#56625B">Questions? Reply to this email or call or text ${h(Q.business.phones[0])}.</p>`, `Your quote: ${total}`);
+<p style="margin:14px 0 0;font-size:14px;color:#56625B">Questions? Reply to this email or call or text ${Q.business.phones.map(h).join(" or ")}.</p>`, `Your quote: ${total}`);
   return { subject, text, html };
 }
 
@@ -58,26 +58,30 @@ export function acceptedCustomerEmail({ content: c, totals: t, id, link, accepte
     `Deposit: ${money(t.deposit_cents)}`, "",
     "Next step:", next, "",
     "Your quote, anytime:", link, "",
-    `Questions? ${Q.business.phones[0]}`, "", Q.business.name,
+    `Questions? ${Q.business.phones.join(" or ")}`, "", Q.business.name,
   ].join("\n");
   const html = shell(`<p style="font-size:18px;margin:0 0 12px"><b>Thank you, ${h(fn)}.</b></p>
 <p style="margin:0 0 16px;line-height:1.55">We received your acceptance on ${h(formatDateTimeToronto(acceptedAt))}, signed by <b>${h(acceptedName)}</b>.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#E8F4EC;border-radius:12px"><tr><td style="padding:16px 20px;color:#145A39">
 <b>${h(c.move.from.city)} to ${h(c.move.to.city)}</b><br>${h(formatDateLong(c.move.date))}<br>
 ${t.type === "flat" ? "Flat price total" : "Estimate, capped at"}: <b>${h(money(t.type === "flat" ? t.total_cents : t.cap_total_cents))}</b> including HST<br>Deposit: <b>${h(money(t.deposit_cents))}</b></td></tr></table>
+<p style="margin:16px 0 0;line-height:1.55;color:#56625B;font-size:14px">A PDF copy of your accepted quote is attached. It includes the inventory and a move-day sheet your crew will use to count everything at pickup and delivery.</p>
 <p style="margin:20px 0 6px"><b>Next step</b></p><p style="margin:0 0 20px;line-height:1.55">${h(next)}</p>
 <p style="margin:0 0 6px">${btn(link, "Open your quote")}</p>`, "We received your acceptance");
   return { subject: `Quote accepted for ${formatDateShort(c.move.date)}. Next step inside`, text, html };
 }
 
-export function ownerAcceptedEmail({ content: c, totals: t, id, acceptedName, acceptedAt, ip, adminUrl }) {
+export function ownerAcceptedEmail({ content: c, totals: t, id, acceptedName, acceptedAt, ip, adminUrl, declaration }) {
+  const dec = declaration && (declaration.items.length || Object.values(declaration.boxes).some(Boolean) || declaration.note)
+    ? `Customer packing: boxes ${Object.entries(declaration.boxes).filter(([, n]) => n).map(([k, n]) => n + " " + k).join(", ") || "none"}; items ${declaration.items.map((i) => i.name + (i.qty > 1 ? " x" + i.qty : "")).join(", ") || "none"}${declaration.note ? "; note: " + declaration.note : ""}`
+    : "";
   const text = [
     `QUOTE ACCEPTED: ${id}`, "",
     `Customer: ${c.customer.name}  ${c.customer.phone}  ${c.customer.email}`,
     `Signed as: ${acceptedName}  (${formatDateTimeToronto(acceptedAt)}, IP ${ip || "n/a"})`,
     `Move: ${c.move.from.city} to ${c.move.to.city} on ${c.move.date}`,
     `Total: ${t.type === "flat" ? money(t.total_cents) : money(t.total_low_cents) + " to " + money(t.total_high_cents) + " (cap " + money(t.cap_total_cents) + ")"}`,
-    `Deposit to collect: ${money(t.deposit_cents)}`, "",
+    `Deposit to collect: ${money(t.deposit_cents)}`, dec, "PDF copy with the move-day inventory sheet is attached.", "",
     "Next: send deposit details, then hold the date and book the truck and crew.", adminUrl,
   ].join("\n");
   return { subject: `ACCEPTED ${id}: ${c.customer.name}, ${c.move.date}, deposit ${money(t.deposit_cents)}`, text };
@@ -89,7 +93,7 @@ export function ownerMessageEmail({ content: c, id, message, adminUrl }) {
 }
 
 export function makeQuoteMailer(env, fetchFn = fetch) {
-  return async function send({ to, subject, text, html, replyTo, bcc }) {
+  return async function send({ to, subject, text, html, replyTo, bcc, attachments }) {
     if (!env.RESEND_API_KEY) return { ok: false, reason: "no_resend_key" };
     try {
       const res = await fetchFn("https://api.resend.com/emails", {
@@ -99,7 +103,7 @@ export function makeQuoteMailer(env, fetchFn = fetch) {
           from: env.QUOTE_FROM || "GTAH Movers <quotes@gtahmovers.ca>",
           to: [to], ...(bcc ? { bcc: [bcc] } : {}),
           reply_to: replyTo || env.NOTIFY_TO || Q.business.email,
-          subject, text, ...(html ? { html } : {}),
+          subject, text, ...(html ? { html } : {}), ...(attachments && attachments.length ? { attachments } : {}),
         }),
       });
       return res.ok ? { ok: true } : { ok: false, reason: "resend_" + res.status };
@@ -107,4 +111,11 @@ export function makeQuoteMailer(env, fetchFn = fetch) {
       return { ok: false, reason: "network" };
     }
   };
+}
+
+export function ownerPackingEmail({ content: c, id, declaration: d, adminUrl }) {
+  const bx = Object.entries(d.boxes).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", ") || "none";
+  const text = [`Packing details updated on ${id}`, "", `Customer: ${c.customer.name}  ${c.customer.phone}  ${c.customer.email}`, `Move: ${c.move.from.city} to ${c.move.to.city} on ${c.move.date}`, "",
+    `Boxes they will pack: ${bx}`, `Items they will pack: ${d.items.map((i) => i.name + (i.qty > 1 ? " x" + i.qty : "")).join(", ") || "none"}`, d.note ? `Note: ${d.note}` : "", "", adminUrl].filter((x) => x !== "").join("\n");
+  return { subject: `Packing details ${id}: ${c.customer.name}`, text };
 }

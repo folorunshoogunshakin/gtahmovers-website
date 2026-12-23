@@ -2,7 +2,7 @@
 // All customer supplied text goes through h() before it touches the page.
 
 import { QUOTE_CONFIG as Q } from "./quote-config.mjs";
-import { money, formatDateLong, formatDateShort, formatDateTimeToronto, daysBetween, firstName, termsPoints } from "./quote-logic.mjs";
+import { money, formatDateLong, formatDateShort, formatDateTimeToronto, daysBetween, firstName, termsPoints, BOX_SIZES, inventoryCounts } from "./quote-logic.mjs";
 
 export const h = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -130,6 +130,7 @@ input[type=text]:focus,textarea:focus{border-color:var(--green)}
 .mbar div{flex:1;line-height:1.2}.mbar small{display:block;color:var(--muted);font-size:12.5px}.mbar b{font-size:19px}.mbar .btn{width:auto;padding:13px 20px;font-size:16px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 .noticewrap{max-width:620px;margin:56px auto;padding:0 20px}.noticeh{font-size:30px;margin-bottom:12px}.mw280{max-width:280px}.mt14{margin-top:14px}.mt12{margin-top:12px}.mw260{max-width:260px}.termsdl{padding:4px 16px 16px;margin:0}.g1{grid-template-columns:1fr}.btn svg{width:16px;height:16px;vertical-align:-3px;margin-right:6px}
+.pk{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.pk label.f{margin-top:0}input[type=number]{width:100%;font:inherit;padding:12px 14px;border:1.5px solid #C9D2CC;border-radius:10px;background:#fff;color:inherit}input[type=number]:focus{border-color:var(--green);outline:none}.it{display:inline-block;margin:0 14px 4px 0}.it b{color:var(--deep)}.it em{font-style:normal;font-size:12px;font-weight:700;color:var(--bronze);background:#F4ECE0;border-radius:999px;padding:1px 8px;margin-left:4px}@media(max-width:520px){.pk{grid-template-columns:repeat(2,1fr)}}
 @media print{.mbar,.top-meta .noprint,form,.noprint{display:none!important}body{background:#fff}.hero{background:#fff;color:#000;padding:10px 0}.hero h1,.hero p.sub,.eyebrow{color:#000}.chip{color:#000;border-color:#999}.wrap{margin:0;padding:0}.route,.card{box-shadow:none}.grid{grid-template-columns:1fr}.side{position:static;order:0}details.rooms>*{display:block!important}}
 `;
 
@@ -154,10 +155,29 @@ function priceTable(c, t) {
     <div class="callout ok"><b>Flat price</b>This price is fixed for the inventory, access and services on this page.</div>`;
 }
 
-function inventoryBlock(inv) {
-  if (!inv.length) return "";
-  const n = inv.reduce((s, r) => s + r.items.length, 0);
-  return `<details class="rooms"><summary><span>Items we planned for: ${n} items in ${inv.length} ${inv.length === 1 ? "room" : "rooms"}</span></summary>${inv.map((r) => `<div class="room"><h4>${h(r.room)}</h4><p>${r.items.map(h).join(" · ")}</p></div>`).join("")}</details>`;
+const itemOf = (i) => (typeof i === "string" ? { name: i, qty: 1, by: "us" } : i);
+const itemHtml = (raw) => { const i = itemOf(raw); return `<span class="it">${h(i.name)}${i.qty > 1 ? ` <b>x${i.qty}</b>` : ""}${i.by === "you" ? ' <em>you pack</em>' : ""}</span>`; };
+function inventoryBlock(inv, boxes = []) {
+  if (!inv.length && !boxes.length) return "";
+  const cnt = inventoryCounts(inv);
+  const label = inv.length ? `Inventory we planned for: ${cnt.items} items in ${cnt.rooms} ${cnt.rooms === 1 ? "room" : "rooms"}` : "Boxes we planned for";
+  const boxRow = boxes.length
+    ? `<div class="room"><h4>Boxes</h4><p>${boxes.map((b) => { const lab = (BOX_SIZES.find(([k]) => k === b.size) || [0, b.size])[1]; return `<span class="it">${h(lab)}: ${[b.we ? b.we + " packed by us" : "", b.you ? b.you + " packed by you" : ""].filter(Boolean).join(", ")}</span>`; }).join("")}</p></div>`
+    : "";
+  return `<details class="rooms"><summary><span>${h(label)}</span></summary>${inv.map((r) => `<div class="room"><h4>${h(r.room)}</h4><p>${r.items.map(itemHtml).join("")}</p></div>`).join("")}${boxRow}</details>`;
+}
+
+function packingCard(v) {
+  const d = v.declaration || { boxes: {}, items: [], note: "" };
+  const dis = v.preview ? " disabled" : "";
+  const boxes = BOX_SIZES.map(([k, lab]) => `<div><label class="f" for="pk-${k}">${lab}</label><input id="pk-${k}" name="${k}" type="number" min="0" max="500" inputmode="numeric" placeholder="0" value="${d.boxes && d.boxes[k] ? h(d.boxes[k]) : ""}"${dis}></div>`).join("");
+  const items = (d.items || []).map((i) => i.name + (i.qty > 1 ? " x" + i.qty : "")).join("\n");
+  return `<section class="card noprint" id="packing" aria-labelledby="h-pack"><p class="sec-eyebrow">Packing</p><h2 id="h-pack">Packing some of it yourself?</h2>
+    <p class="lede">Tell us how many boxes you will pack, and any items you are handling yourself. It goes on your move-day inventory, so everything is counted at pickup and again at delivery. You can update it any time before your move.</p>
+    <form data-quote-form="packing" novalidate><div class="pk mt14">${boxes}</div>
+    <label class="f" for="pk-items">Other items you will pack yourself</label><textarea id="pk-items" name="items_text" maxlength="3000" placeholder="One per line or separated by commas, for example: Books x6, Lamp x2, Garage tools"${dis}>${h(items)}</textarea>
+    <label class="f" for="pk-note">Anything else we should know</label><input id="pk-note" name="note" type="text" maxlength="500" value="${h(d.note || "")}"${dis}>
+    <div class="mt12 mw260"><button class="btn ghost" type="submit"${dis}>Save packing details</button></div><div class="msg" role="status" aria-live="polite"></div></form></section>`;
 }
 
 function sidePanel(v) {
@@ -174,7 +194,7 @@ function sidePanel(v) {
   if (status === "accepted") {
     body = `<div class="callout ok mt14"><b>Accepted by ${h(v.acceptedName)}</b>${h(formatDateTimeToronto(v.acceptedAt))}</div>
       <p class="fine">${v.depositInstructions ? h(v.depositInstructions) : "We will email you payment details for the deposit. Your date and crew are held once it is received."}</p>
-      <p class="noprint mt12"><button class="btn ghost" type="button" data-print>${ICON.print}Save or print this quote</button></p>`;
+      <p class="noprint mt12">${v.pdfUrl ? `<a class="btn" href="${h(v.pdfUrl)}">Download PDF copy</a>` : ""}</p><p class="noprint mt12"><button class="btn ghost" type="button" data-print>${ICON.print}Print this page</button></p>`;
   } else if (status === "sent" || status === "viewed") {
     const dis = v.preview ? " disabled" : "";
     body = `<span class="valid">${h(validTxt)}</span>
@@ -185,12 +205,12 @@ function sidePanel(v) {
         <button class="btn" type="submit"${dis}>${v.preview ? "Preview only" : "Accept this quote"}</button>
         <div class="msg" role="status" aria-live="polite"></div>
         <p class="fine">Accepting confirms the price and scope. Your date is held when the deposit is received.</p>
-      </form>`;
+      </form>${v.pdfUrl && !v.preview ? `<p class="noprint fine"><a href="${h(v.pdfUrl)}">Download a PDF of this quote</a></p>` : ""}`;
   } else {
     body = `<div class="callout warn mt14"><b>This quote can no longer be accepted online</b>Call us and we will sort it out.</div>`;
   }
   return `<aside class="side" aria-label="Quote summary and acceptance"><div class="card sum"><div class="sum-top">${head}</div><div class="sum-body">${kv}${flat ? "" : '<p class="fine">*Based on the high estimate. Your final bill reflects actual time.</p>'}${body}
-    <div class="contact">${ICON.phone}<span>Questions? Call or text <a href="tel:${Q.business.phones[0].replace(/\D/g, "")}"><b>${h(Q.business.phones[0])}</b></a></span></div></div></div></aside>`;
+    <div class="contact">${ICON.phone}<span>Questions? Call or text ${Q.business.phones.map((p) => `<a href="tel:${p.replace(/\D/g, "")}"><b>${h(p)}</b></a>`).join(" or ")}</span></div></div></div></aside>`;
 }
 
 function banner(v) {
@@ -227,10 +247,11 @@ export function renderQuotePage(v, { nonce = "" } = {}) {
   const route = `<div class="route">${placeHtml(c.move.from, "Moving from", "from")}<div class="link" aria-hidden="true">${ICON.truck}<div class="line"></div><em>${c.move.distance_km ? "about " + h(c.move.distance_km) + " km" : h(c.service)}</em></div>${placeHtml(c.move.to, "Moving to", "to")}</div>`;
 
   const confirmed = [...c.access, ...c.special_items.map((s) => "Special handling planned: " + s)];
-  const based = (confirmed.length || c.extras.length || c.inventory.length)
+  const based = (confirmed.length || c.extras.length || c.inventory.length || (c.boxes && c.boxes.length))
     ? `<section class="card" aria-labelledby="h-based"><p class="sec-eyebrow">Scope</p><h2 id="h-based">What this price is based on</h2><p class="lede">We list this before your move, so nothing surprises you on the day. If anything below is wrong, tell us now.</p>
        <div class="two">${confirmed.length ? `<div><h3>Planned and included</h3><ul class="ticks g1">${confirmed.map(tick).join("")}</ul></div>` : ""}
-       ${c.extras.length ? `<div><h3>Could change the price</h3><ul class="ticks warn g1">${c.extras.map(warn).join("")}</ul></div>` : ""}</div>${inventoryBlock(c.inventory)}</section>` : "";
+       ${c.extras.length ? `<div><h3>Could change the price</h3><ul class="ticks warn g1">${c.extras.map(warn).join("")}</ul></div>` : ""}</div>${inventoryBlock(c.inventory, c.boxes || [])}</section>` : "";
+  const packingSection = open || st === "accepted" ? packingCard(v) : "";
 
   const pay = `<section class="card" aria-labelledby="h-pay"><p class="sec-eyebrow">Payment</p><h2 id="h-pay">How payment works</h2><p class="lede">Here is exactly what is paid, and when. The deposit is refundable until ${Q.deposit.refundableUntilHours} hours before your move.</p>
     <ol class="steps"><li><b>Accept this quote</b><span>Confirms the price and scope. Takes a minute.</span></li><li><b>Pay the deposit</b><div class="amt">${money(t.deposit_cents)}</div><span>Holds your date and crew. Credited to your total.</span></li><li><b>Move day</b><div class="amt">${money(t.balance_cents)}${t.type === "flat" ? "" : "*"}</div><span>${t.type === "flat" ? "Balance paid before the truck is unloaded, by card or Interac e-Transfer." : "Balance after the move, based on actual time and never above the cap."}</span></li></ol></section>`;
@@ -253,7 +274,7 @@ export function renderQuotePage(v, { nonce = "" } = {}) {
 <section class="card" aria-labelledby="h-glance"><p class="sec-eyebrow">At a glance</p><h2 id="h-glance">Your move, summarized</h2><div class="tiles mt14">${tiles}</div></section>
 <section class="card" aria-labelledby="h-inc"><p class="sec-eyebrow">Included</p><h2 id="h-inc">What you get</h2><ul class="ticks mt14">${c.inclusions.map(tick).join("")}</ul></section>
 <section class="card" aria-labelledby="h-price"><p class="sec-eyebrow">Price</p><h2 id="h-price">Your itemized price</h2><p class="lede">Every charge, in one place.</p>${priceTable(c, t)}</section>
-${based}${pay}${terms}${ask}</div>${sidePanel(v)}</div></main>
+${based}${packingSection}${pay}${terms}${ask}</div>${sidePanel(v)}</div></main>
 <footer class="foot"><span>${h(Q.business.name)} · ${h(Q.business.tagline)}</span><span>${Q.business.phones.map(h).join(" · ")} · <a href="mailto:${h(Q.business.email)}">${h(Q.business.email)}</a></span></footer>
 ${open && !v.preview ? `<div class="mbar"><div><small>${t.type === "flat" ? "Flat price total" : "Estimated total (capped)"}</small><b>${t.type === "flat" ? money(t.total_cents) : money(t.total_low_cents, { cents: false }) + " to " + money(t.total_high_cents, { cents: false })}</b></div><a class="btn" href="#accept">Review and accept</a></div>` : ""}
 <script nonce="${nonce}">${CLIENT_JS}</script></body></html>`;
@@ -270,10 +291,11 @@ document.querySelectorAll('[data-quote-form]').forEach(function(f){
   if(kind==='accept'){body.name=f.name.value.trim();body.agree=f.agree.checked;
    if(body.name.length<3||body.name.indexOf(' ')<1){msg.className='msg err';msg.textContent='Please type your full name, first and last.';f.name.focus();return}
    if(!body.agree){msg.className='msg err';msg.textContent='Please tick the box to confirm you have read the quote and terms.';return}}
+  else if(kind==='packing'){body.boxes={};['small','medium','large','wardrobe'].forEach(function(k){body.boxes[k]=f.elements[k].value});body.items_text=f.items_text.value;body.note=f.note.value}
   else{body.message=f.message.value.trim();if(body.message.length<3){msg.className='msg err';msg.textContent='Please type your message.';return}}
   btn.disabled=true;
-  post(kind==='accept'?'/api/quote/accept':'/api/quote/message',body).then(function(r){
-   if(r.ok){ if(kind==='accept'){location.reload();return} msg.className='msg ok';msg.textContent='Thanks. We have your message and will reply during business hours.';f.message.value='';btn.disabled=false}
+  post(kind==='accept'?'/api/quote/accept':kind==='packing'?'/api/quote/packing':'/api/quote/message',body).then(function(r){
+   if(r.ok){ if(kind==='accept'){location.reload();return} msg.className='msg ok';if(kind==='packing'){msg.textContent='Saved. Thank you. This is on your move-day inventory.'}else{msg.textContent='Thanks. We have your message and will reply during business hours.';f.message.value=''}btn.disabled=false}
    else{msg.className='msg err';msg.textContent=(r.j&&r.j.message)||'Something went wrong. Please call us.';btn.disabled=false}
   }).catch(function(){msg.className='msg err';msg.textContent='We could not reach the server. Please try again or call us.';btn.disabled=false});
  })});
