@@ -56,6 +56,7 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
 .hide{display:none!important}
 .linkbox{display:flex;gap:8px}.linkbox input{font-family:ui-monospace,Menlo,monospace;font-size:13px}
 @media(max-width:900px){.layout{grid-template-columns:1fr}.totals{position:static}}
+input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-items:flex-start;font-weight:600}table.steps td,table.steps th{padding:6px 8px;border-bottom:1px solid var(--line);font-size:14px}table.steps td.r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.cmp{margin-top:10px;padding:10px 12px;border-radius:10px;background:#F1F5F2;font-size:14px}.cmp.warn{background:#FFF6E3;border:1px solid #EBCF8F;color:#7A4B00}details.dd{margin:10px 0;border:1px solid var(--line);border-radius:10px;padding:8px 12px}details.dd summary{cursor:pointer;font-weight:700}
 </style>
 </head>
 <body>
@@ -129,6 +130,22 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
           </div>
         </div>
 
+        <div class="card" id="bl-card">
+          <h2>Start from the estimator (optional)</h2>
+          <p class="muted small">Runs the same formula as the website estimate on the customer's answers, from the minimum of the range. Every step is shown. Use it as your starting price lines, then change any number.</p>
+          <div class="row">
+            <div><label for="bl-home">Home size</label><select id="bl-home"><option value="">Choose</option><option value="studio">Studio or bachelor</option><option value="one_bed">One bedroom</option><option value="two_bed">Two bedroom</option><option value="three_bed">Three bedroom</option><option value="four_bed">Four bedroom</option></select></div>
+            <div><label for="bl-km">Distance (km)</label><input id="bl-km" type="number" min="0" step="1"></div>
+            <div><label for="bl-elev">Elevator</label><select id="bl-elev"><option value="not_needed">Not needed or ground level</option><option value="booked">Elevator booked</option><option value="shared">Shared elevator</option><option value="none">No elevator</option></select></div>
+            <div><label for="bl-stairs">Flights of stairs</label><input id="bl-stairs" type="number" min="0" step="1" value="0"></div>
+            <div><label for="bl-heavy">Heavy or specialty items</label><input id="bl-heavy" type="number" min="0" step="1" value="0"></div>
+            <div><label for="bl-pack">Packing needed</label><select id="bl-pack"><option value="false">No</option><option value="true">Yes</option></select></div>
+            <div><label for="bl-basis">Start from</label><select id="bl-basis"><option value="low">Minimum of the range</option><option value="high">Maximum of the range</option></select></div>
+          </div>
+          <div class="actions"><button class="btn alt" type="button" id="bl-calc">Show the calculation</button></div>
+          <div id="bl-out"></div>
+        </div>
+
         <div class="card">
           <h2>Price</h2>
           <div class="row">
@@ -163,6 +180,7 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
             <tr><td>Large</td><td><input id="bx-large-we" type="number" min="0" step="1"></td><td><input id="bx-large-you" type="number" min="0" step="1"></td></tr>
             <tr><td>Wardrobe</td><td><input id="bx-wardrobe-we" type="number" min="0" step="1"></td><td><input id="bx-wardrobe-you" type="number" min="0" step="1"></td></tr>
           </tbody></table>
+          <label class="chk"><input type="checkbox" id="req-inv" checked> Require the customer to list their inventory (room by room) before they can accept</label>
           <label for="msg">Personal note to the customer (optional)</label><textarea id="msg"></textarea>
           <div class="row"><div><label for="valid">Valid until</label><input id="valid" type="date"></div>
           <div><label for="dep">Deposit percent (leave blank for automatic)</label><input id="dep" type="number" min="1" max="100" step="1" placeholder="auto"></div></div>
@@ -173,7 +191,7 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
         <div class="card">
           <h2>Live totals</h2>
           <div id="tot-body" class="muted">Fill in the details to see totals.</div>
-          <div id="tot-err" class="err hide"></div>
+          <div id="tot-cmp"></div><div id="tot-err" class="err hide"></div>
           <div class="actions" style="margin-top:14px">
             <button class="btn alt" type="button" id="preview">Preview as customer</button>
             <button class="btn" type="button" id="save">Save draft</button>
@@ -194,7 +212,7 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
   var $ = function (s) { return document.querySelector(s); };
   var KEY = '';
   try { KEY = sessionStorage.getItem('gtah_admin_key') || ''; } catch (e) {}
-  var editingId = null, leadsById = {}, previewTimer = null, lastTotals = null;
+  var editingId = null, leadsById = {}, previewTimer = null, lastTotals = null, currentBaseline = null, seenRange = null;
   var CREW_RATE = { 2: 149, 3: 209, 4: 265 };
   var DEFAULT_INCLUSIONS = ['Professional, WSIB registered moving crew', 'Truck sized for your move', 'Moving blankets and pads for furniture', 'Dollies, straps, hand trucks and basic furniture tools', 'Careful loading, transport and placement room by room'];
 
@@ -253,22 +271,34 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
       if (q.quote_status === 'draft') btns += '<button class="btn" data-act="edit" data-id="' + id + '">Edit draft</button> ';
       if (['draft', 'sent', 'viewed'].indexOf(q.quote_status) >= 0) btns += '<button class="btn gold" data-act="send" data-id="' + id + '">' + (q.quote_status === 'draft' ? 'Send to customer' : 'Resend (new link)') + '</button> ';
       if (['sent', 'viewed', 'expired', 'withdrawn'].indexOf(q.quote_status) >= 0 && !q.superseded_by) btns += '<button class="btn alt" data-act="revise" data-id="' + id + '">Revise (new version)</button> ';
+      if (q.quote_status !== 'draft') btns += '<button class="btn alt" data-act="duplicate" data-id="' + id + '">' + (q.quote_status === 'accepted' ? 'New quote from this one (change)' : 'New quote from this one') + '</button> ';
       if (['draft', 'sent', 'viewed'].indexOf(q.quote_status) >= 0) btns += '<button class="btn bad" data-act="withdraw" data-id="' + id + '">Withdraw</button>';
       box.innerHTML = '<h2>' + esc(c.customer.name) + ' <span class="pill ' + esc(q.quote_status) + '">' + esc(q.status_label) + '</span></h2>' +
         '<div class="small muted">' + esc(id) + ' · version ' + q.version + ' · ' + esc(c.customer.email) + ' · ' + esc(c.customer.phone || '') + '</div>' +
         '<p><b>' + esc(c.move.from.city) + ' to ' + esc(c.move.to.city) + '</b> on ' + esc(c.move.date) + '<br>Total: <b>' + total + '</b> · Deposit: <b>' + money(t.deposit_cents) + '</b> (' + Math.round(t.deposit_pct * 100) + '%)</p>' +
         (q.accepted_at ? '<div class="okmsg"><b>Accepted</b> by ' + esc(q.accepted_name) + ' on ' + esc(q.accepted_at) + '. Next: collect the deposit, hold the date, book truck and crew.</div>' : '') +
-        declBlock(q.declaration) + '<div class="actions">' + btns + ' <button class="btn alt" data-act="pdf" data-id="' + id + '">Download PDF</button></div><div id="detail-msg" class="small" style="margin:8px 0"></div>' +
+        declBlock(q.declaration, q.planned_items) + baselineBlock(q) + '<div class="actions">' + btns + ' <button class="btn alt" data-act="pdf" data-id="' + id + '">Download PDF</button></div><div id="detail-msg" class="small" style="margin:8px 0"></div>' +
         '<h2 style="margin-top:16px">Activity</h2><table><tbody>' + (q.events || []).map(function (e) { return '<tr><td style="width:190px" class="small muted">' + esc(e.at) + '</td><td><b>' + esc(e.kind) + '</b> <span class="small muted">' + esc(e.detail || '') + '</span></td></tr>'; }).join('') + '</tbody></table>';
       box.scrollIntoView({ behavior: 'smooth' });
     }).catch(function () {});
   }
-  function declBlock(d) {
+  function declBlock(d, planned) {
     if (!d) return '';
+    var it = function (i) { return esc(i.name) + (i.qty > 1 ? ' x' + i.qty : ''); };
+    var n = (d.rooms || []).reduce(function (a, r) { return a + r.items.reduce(function (m, i) { return m + i.qty; }, 0); }, 0);
     var bx = Object.keys(d.boxes || {}).filter(function (k) { return d.boxes[k]; }).map(function (k) { return d.boxes[k] + ' ' + k; }).join(', ');
-    var it = (d.items || []).map(function (i) { return esc(i.name) + (i.qty > 1 ? ' x' + i.qty : ''); }).join(', ');
-    if (!bx && !it && !d.note) return '';
-    return '<div class="hint"><b>Customer packing details:</b> boxes: ' + esc(bx || 'none') + '; items: ' + (it || 'none') + (d.note ? '; note: ' + esc(d.note) : '') + '</div>';
+    var rooms = (d.rooms || []).map(function (r) { return '<p style="margin:6px 0"><b>' + esc(r.room) + ':</b> ' + r.items.map(it).join(', ') + '</p>'; }).join('');
+    var val = (d.valuables || []).length ? '<p style="margin:6px 0"><b>Valuables declared:</b> ' + d.valuables.map(function (v) { return esc(v.name) + (v.value ? ' ($' + v.value.toLocaleString('en-CA') + ')' : ''); }).join(', ') + '</p>' : '';
+    var pk = (bx || (d.items || []).length) ? '<p style="margin:6px 0"><b>Customer packs:</b> boxes ' + esc(bx || 'none') + '; items ' + ((d.items || []).map(it).join(', ') || 'none') + '</p>' : '';
+    if (!n && !val && !pk && !d.note) return '';
+    return '<details class="dd" open><summary>Customer inventory: ' + n + ' items in ' + (d.rooms || []).length + ' rooms' + (planned ? ' (you planned ' + planned + ')' : '') + (d.declared_at ? ', saved ' + esc(d.declared_at.slice(0, 16).replace('T', ' ')) + ' UTC' : '') + '</summary>' + rooms + val + pk + (d.note ? '<p style="margin:6px 0"><b>Note:</b> ' + esc(d.note) + '</p>' : '') + '</details>';
+  }
+  function baselineBlock(q) {
+    var b = q.content && q.content.baseline; if (!b) return '';
+    var sub = q.totals && q.totals.type === 'flat' ? q.totals.subtotal_cents : null;
+    var diff = sub == null ? '' : ' Firm subtotal ' + money(sub) + ' is ' + (sub - b.target_cents >= 0 ? '+' : '') + money(sub - b.target_cents) + ' vs the baseline.';
+    var rows = (b.steps || []).map(function (x) { return '<tr><td>' + esc(x.label) + '</td><td class="muted">' + esc(x.formula) + '</td><td class="r">' + (x.amount_cents == null ? '' : money(x.amount_cents)) + '</td></tr>'; }).join('');
+    return '<details class="dd"><summary>Estimator baseline (internal, not shown to the customer): ' + money(b.target_cents) + ' ' + (b.basis === 'high' ? 'maximum' : 'minimum') + '</summary><p class="small">' + esc(diff) + '</p><table class="steps"><tbody>' + rows + '</tbody></table></details>';
   }
   function downloadPdf(id) {
     fetch('/api/admin/quotes/' + id + '/pdf', { headers: { 'Authorization': 'Bearer ' + KEY } }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.blob(); }).then(function (b) {
@@ -281,6 +311,7 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
     if (what === 'edit') { loadIntoForm(id); return; }
     if (what === 'send') { doSend(id); return; }
     if (what === 'withdraw') { if (!confirm('Withdraw this quote? The customer link will show it as withdrawn.')) return; api('quotes/' + id + '/withdraw', 'POST').then(function (r) { msg.textContent = r.ok ? 'Withdrawn.' : (r.j.message || 'Failed.'); loadList(); openDetail(id); }); }
+    if (what === 'duplicate') { api('quotes/' + id + '/duplicate', 'POST').then(function (r) { if (r.ok) loadIntoForm(r.j.id); else msg.textContent = r.j.message || 'Failed.'; }); return; }
     if (what === 'revise') { api('quotes/' + id + '/revise', 'POST').then(function (r) { if (r.ok) loadIntoForm(r.j.id); else msg.textContent = r.j.message || 'Failed.'; }); }
   }
 
@@ -340,7 +371,7 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
       crew: +$('#crew').value || null, truck: $('#truck').value, pricing: p,
       deposit_pct: dep > 0 ? dep / 100 : null,
       inclusions: lines($('#inclusions').value), access: lines($('#access').value), special_items: lines($('#special').value), extras: lines($('#extras').value),
-      inventory: parseInventory($('#inv').value), boxes: collectBoxes(), message: $('#msg').value, valid_until: $('#valid').value
+      inventory: parseInventory($('#inv').value), boxes: collectBoxes(), require_inventory: $('#req-inv').checked, baseline: currentBaseline, message: $('#msg').value, valid_until: $('#valid').value
     };
   }
   function fill(c) {
@@ -354,14 +385,14 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
     if (c.pricing.hourly) { $('#h-rate').value = c.pricing.hourly.rate_cents / 100; $('#h-lo').value = c.pricing.hourly.hours_low; $('#h-hi').value = c.pricing.hourly.hours_high; }
     $('#lines tbody').innerHTML = ''; (c.pricing.lines || []).forEach(lineRow);
     $('#inclusions').value = (c.inclusions || []).join('\n'); $('#access').value = (c.access || []).join('\n'); $('#special').value = (c.special_items || []).join('\n'); $('#extras').value = (c.extras || []).join('\n');
-    $('#inv').value = (c.inventory || []).map(function (r) { return r.room + ': ' + r.items.map(fmtItem).join(', '); }).join('\n'); fillBoxes(c.boxes);
+    $('#inv').value = (c.inventory || []).map(function (r) { return r.room + ': ' + r.items.map(fmtItem).join(', '); }).join('\n'); fillBoxes(c.boxes); $('#req-inv').checked = c.require_inventory === true; var L0 = leadsById[c.lead_id]; seenRange = L0 && L0.estimate_low ? { low: L0.estimate_low, high: L0.estimate_high } : null; currentBaseline = c.baseline || null; if (c.baseline) renderBaseline(c.baseline, true); else $('#bl-out').innerHTML = '';
     $('#msg').value = c.message || ''; $('#valid').value = c.valid_until || ''; $('#dep').value = c.deposit_pct ? Math.round(c.deposit_pct * 100) : '';
     $('#lead').value = c.lead_id || '';
   }
   function addDays(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
   function newQuote() {
     editingId = null; $('#save-msg').textContent = ''; show('#lead-hint', false);
-    fill({ customer: {}, move: { from: {}, to: {} }, pricing: { type: 'flat', lines: [{ label: 'Local move', detail: 'Crew, truck, load, drive and unload', qty: 1, unit_cents: 0 }] }, inclusions: DEFAULT_INCLUSIONS, valid_until: addDays(7), crew: 3 });
+    fill({ customer: {}, move: { from: {}, to: {} }, pricing: { type: 'flat', lines: [{ label: 'Local move', detail: 'Crew, truck, load, drive and unload', qty: 1, unit_cents: 0 }] }, inclusions: DEFAULT_INCLUSIONS, valid_until: addDays(7), crew: 3, require_inventory: true });
     $('#lead').value = ''; changed();
   }
   function loadIntoForm(id) {
@@ -383,11 +414,20 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
       });
     }).catch(function () {});
   }
-  function cityOf(s) { return (s || '').split(',')[0].trim(); }
+  function splitPlace(s) {
+    var parts = (s || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    if (parts.length < 2) { return { city: parts[0] || '', address: '' }; }
+    var tail = function (x) { return /^(ON|QC|NS|NB|NL|PE|MB|SK|AB|BC|YT|NT|NU|Ontario|Quebec|Canada)$/i.test(x) || /^[A-Z]\d[A-Z]\s?\d[A-Z]\d$/i.test(x); };
+    while (parts.length > 2 && tail(parts[parts.length - 1])) parts.pop();
+    if (parts.length > 1 && tail(parts[parts.length - 1])) parts.pop();
+    var city = parts.pop();
+    return { city: city, address: parts.join(', ') };
+  }
   $('#lead').onchange = function () {
     var l = leadsById[$('#lead').value]; if (!l) { show('#lead-hint', false); return; }
     $('#c-name').value = (l.first_name + ' ' + l.last_name).trim(); $('#c-email').value = l.email || ''; $('#c-phone').value = l.phone || '';
-    $('#f-city').value = cityOf(l.moving_from); $('#t-city').value = cityOf(l.moving_to);
+    var pf = splitPlace(l.moving_from), pt = splitPlace(l.moving_to);
+    $('#f-city').value = pf.city; $('#f-addr').value = pf.address; $('#t-city').value = pt.city; $('#t-addr').value = pt.address;
     if (l.preferred_date && /^\d{4}-\d{2}-\d{2}$/.test(l.preferred_date)) $('#m-date').value = l.preferred_date;
     if (l.estimate_distance_km) $('#m-km').value = l.estimate_distance_km;
     var hint = $('#lead-hint'), parts = [];
@@ -395,8 +435,56 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
     if (l.notes) parts.push('Their notes: ' + esc(l.notes));
     if (l.estimate_inputs) parts.push('Estimator answers: ' + esc(l.estimate_inputs));
     hint.innerHTML = parts.join('<br>'); hint.classList.toggle('hide', !parts.length);
+    baselineFromLead(l);
     changed();
   };
+
+  // ---------- estimator baseline ----------
+  function blInputs() {
+    return { homeSize: $('#bl-home').value, distanceKm: +$('#bl-km').value || 0, elevatorStatus: $('#bl-elev').value, stairsFlights: +$('#bl-stairs').value || 0, heavyItems: +$('#bl-heavy').value || 0, packingRequired: $('#bl-pack').value === 'true', moveDate: $('#m-date').value || null };
+  }
+  function renderBaseline(b, saved) {
+    var out = $('#bl-out');
+    var seen = seenRange ? '<div class="cmp">The customer saw an instant estimate of <b>' + money(seenRange.low * 100) + ' to ' + money(seenRange.high * 100) + '</b> before HST.</div>' : '';
+    var rows = (b.steps || []).map(function (x) { return '<tr><td>' + esc(x.label) + '</td><td class="muted">' + esc(x.formula) + '</td><td class="r">' + (x.amount_cents == null ? '' : money(x.amount_cents)) + '</td></tr>'; }).join('');
+    out.innerHTML = seen + '<table class="steps" style="margin-top:10px"><thead><tr><th>Step</th><th>How it is worked out</th><th class="r">Amount</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<div class="cmp"><b>' + (b.basis === 'high' ? 'Maximum' : 'Minimum') + ' of the range, before HST: ' + money(b.target_cents) + '</b>' + (b.estimate ? ' (website range ' + money(b.estimate.low_cents) + ' to ' + money(b.estimate.high_cents) + ' before rounding)' : '') + '</div>' +
+      ((b.notes || []).length ? '<div class="hint small">' + (b.notes || []).map(esc).join('<br>') + '</div>' : '') +
+      ((b.assumptions || []).length ? '<p class="muted small">' + (b.assumptions || []).map(esc).join(' ') + '</p>' : '') +
+      (saved ? '<p class="muted small">This is the baseline saved with the quote.</p>' : '<div class="actions"><button class="btn gold" type="button" id="bl-use">Use these as my price lines</button></div>');
+    var u = $('#bl-use'); if (u) u.onclick = function () { useBaseline(b); };
+  }
+  function calcBaseline() {
+    var out = $('#bl-out'); out.innerHTML = '<p class="muted small">Calculating...</p>';
+    api('baseline', 'POST', { inputs: blInputs(), basis: $('#bl-basis').value }).then(function (r) {
+      if (!r.ok) { out.innerHTML = '<div class="err">' + esc(r.j.message || 'No instant baseline for these answers. Price this one by hand.') + '</div>'; return; }
+      pendingBaseline = r.j.baseline; renderBaseline(r.j.baseline, false);
+    });
+  }
+  var pendingBaseline = null;
+  function useBaseline(b) {
+    currentBaseline = b; $('#p-type').value = 'flat'; $('#p-type').onchange();
+    $('#lines tbody').innerHTML = ''; (b.lines || []).forEach(lineRow);
+    if (b.inputs && b.inputs.distanceKm && !$('#m-km').value) $('#m-km').value = b.inputs.distanceKm;
+    if (b.suggested_crew && !+$('#crew').value) $('#crew').value = String(b.suggested_crew);
+    changed(); $('#save-msg').textContent = 'Baseline lines added. Edit any number below, then save.';
+  }
+  $('#bl-calc').onclick = calcBaseline;
+  function baselineFromLead(l) {
+    var inp = {}; try { inp = JSON.parse(l.estimate_inputs || '{}'); } catch (e) {}
+    seenRange = l.estimate_low ? { low: l.estimate_low, high: l.estimate_high } : null;
+    $('#bl-home').value = inp.homeSize || ''; $('#bl-elev').value = inp.elevatorStatus || 'not_needed'; $('#bl-stairs').value = inp.stairsFlights || 0; $('#bl-heavy').value = inp.heavyItems || 0; $('#bl-pack').value = inp.packingRequired ? 'true' : 'false';
+    $('#bl-km').value = l.estimate_distance_km || '';
+    if ($('#bl-home').value && $('#bl-km').value) calcBaseline(); else $('#bl-out').innerHTML = '';
+  }
+  function baselineCompare(t) {
+    var el = $('#tot-cmp'); if (!el) return;
+    if (!currentBaseline || t.type !== 'flat') { el.innerHTML = ''; return; }
+    var base = currentBaseline.target_cents, sub = t.subtotal_cents, diff = sub - base, p = base ? Math.round(diff / base * 1000) / 10 : 0;
+    var html = '<div class="cmp">Your subtotal vs the estimator ' + (currentBaseline.basis === 'high' ? 'maximum' : 'minimum') + ' (' + money(base) + '): <b>' + (diff >= 0 ? '+' : '') + money(diff) + ' (' + (diff >= 0 ? '+' : '') + p + '%)</b></div>';
+    if (seenRange && sub > seenRange.high * 100) html += '<div class="cmp warn">Above the highest figure the customer saw (' + money(seenRange.high * 100) + '). Explain why in your note to them.</div>';
+    el.innerHTML = html;
+  }
 
   // live totals
   function changed() { clearTimeout(previewTimer); previewTimer = setTimeout(refreshTotals, 450); }
@@ -405,7 +493,7 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
     api('quotes/preview', 'POST', collect()).then(function (r) {
       var err = $('#tot-err'), body = $('#tot-body');
       if (!r.ok) { lastTotals = null; err.innerHTML = '<b>To fix:</b><ul style="margin:6px 0 0 18px;padding:0">' + (r.j.errors || [r.j.message]).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'; err.classList.remove('hide'); body.textContent = ''; return; }
-      err.classList.add('hide'); lastTotals = r.j.totals; var t = r.j.totals;
+      err.classList.add('hide'); lastTotals = r.j.totals; var t = r.j.totals; baselineCompare(t);
       body.innerHTML = (t.type === 'flat'
         ? '<div class="big">' + money(t.total_cents) + '</div><div class="muted small">Flat price including HST</div><div class="kv"><span>Subtotal</span><b>' + money(t.subtotal_cents) + '</b></div><div class="kv"><span>HST</span><b>' + money(t.hst_cents) + '</b></div>'
         : '<div class="big" style="font-size:22px">' + money(t.total_low_cents) + ' to ' + money(t.total_high_cents) + '</div><div class="muted small">Estimate including HST</div><div class="kv"><span>Not-to-exceed</span><b>' + money(t.cap_total_cents) + '</b></div>') +
