@@ -1,1 +1,417 @@
+<!doctype html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Quotes | GTAH Movers admin</title>
+<style>
+:root{--green:#04503D;--deep:#033025;--bronze:#936839;--bg:#F8F7F2;--line:#E4E4DE;--muted:#56625B;--bad:#A32020;--ok:#1E7A4F}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#16251F;font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+header{background:var(--deep);color:#fff;padding:12px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header h1{font-size:18px;margin:0;flex:1}
+header button{background:transparent;border:1px solid #6b8f82;color:#fff;border-radius:8px;padding:7px 14px;cursor:pointer;font:inherit}
+header button.on{background:#fff;color:var(--deep);font-weight:700}
+main{max-width:1180px;margin:0 auto;padding:20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+h2{font-size:17px;margin:0 0 12px}
+label{display:block;font-weight:600;font-size:13px;margin:10px 0 4px;color:#33433B}
+input,select,textarea{width:100%;font:inherit;padding:9px 10px;border:1.5px solid #C9D2CC;border-radius:8px;background:#fff}
+textarea{min-height:84px;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--green)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.btn{border:0;border-radius:9px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer;background:var(--green);color:#fff}
+.btn.alt{background:#fff;color:var(--green);border:1.5px solid var(--green)}
+.btn.gold{background:var(--bronze)}
+.btn.bad{background:#fff;color:var(--bad);border:1.5px solid var(--bad)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.btn.sm{padding:5px 10px;font-size:13px}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+td.r,th.r{text-align:right}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;background:#eee}
+.pill.accepted{background:#DDF1E4;color:#145A39}.pill.sent,.pill.viewed{background:#FFF1D6;color:#7A4B00}.pill.draft{background:#E8ECEA;color:#33433B}
+.pill.expired,.pill.withdrawn,.pill.superseded{background:#F4DADA;color:#7C1D1D}
+.muted{color:var(--muted)}.small{font-size:13px}
+.err{background:#FDECEC;border:1px solid #F1B8B8;color:#7C1D1D;border-radius:10px;padding:10px 14px;margin:10px 0}
+.okmsg{background:#E8F4EC;border:1px solid #BFE0CC;color:#145A39;border-radius:10px;padding:10px 14px;margin:10px 0}
+.hint{background:#FFF6E3;border:1px solid #EBCF8F;color:#7A4B00;border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+.totals{position:sticky;top:12px}
+.totals .big{font-size:30px;font-weight:800;color:var(--green);letter-spacing:-.02em}
+.kv{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed var(--line)}
+.lines input{padding:7px 8px}
+.lines td{padding:5px 4px;border:0}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+dialog{border:0;border-radius:14px;padding:0;max-width:min(980px,96vw);width:100%}
+dialog::backdrop{background:rgba(3,48,37,.55)}
+.dlg-h{display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line)}
+.dlg-b{padding:18px}
+iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
+.login{max-width:420px;margin:90px auto}
+.hide{display:none!important}
+.linkbox{display:flex;gap:8px}.linkbox input{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+@media(max-width:900px){.layout{grid-template-columns:1fr}.totals{position:static}}
+</style>
+</head>
+<body>
+<header>
+  <h1>GTAH Movers: quotes</h1>
+  <button id="tab-list" class="on" type="button">All quotes</button>
+  <button id="tab-new" type="button">New quote</button>
+  <button id="logout" type="button">Lock</button>
+</header>
 
+<main id="login" class="login hide">
+  <div class="card">
+    <h2>Admin key</h2>
+    <p class="muted small">Paste the admin key (the EXPORT_TOKEN or ADMIN_TOKEN secret). It stays in this browser tab only.</p>
+    <input id="key" type="password" autocomplete="off" placeholder="Admin key">
+    <div class="actions"><button class="btn" id="unlock" type="button">Unlock</button></div>
+    <div id="login-err" class="err hide"></div>
+  </div>
+</main>
+
+<main id="app" class="hide">
+  <section id="view-list">
+    <div class="card">
+      <h2>Quotes</h2>
+      <div class="muted small">Newest first. A quote the customer has seen is never edited: use Revise to make a new version.</div>
+      <div style="overflow-x:auto"><table id="qtable"><thead><tr><th>Customer</th><th>Move</th><th>Status</th><th class="r">Total</th><th>Seen</th><th>Valid until</th><th></th></tr></thead><tbody></tbody></table></div>
+      <div id="list-empty" class="muted hide" style="padding:14px 0">No quotes yet. Use New quote.</div>
+    </div>
+    <div class="card hide" id="detail"></div>
+  </section>
+
+  <section id="view-new" class="hide">
+    <div class="layout">
+      <div>
+        <div class="card">
+          <h2>Start from a lead (optional)</h2>
+          <select id="lead"><option value="">Choose a recent lead...</option></select>
+          <div id="lead-hint" class="hint hide"></div>
+        </div>
+
+        <div class="card">
+          <h2>Customer</h2>
+          <div class="row">
+            <div><label for="c-name">Full name</label><input id="c-name" autocomplete="off"></div>
+            <div><label for="c-email">Email</label><input id="c-email" type="email" autocomplete="off"></div>
+            <div><label for="c-phone">Phone</label><input id="c-phone" autocomplete="off"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>The move</h2>
+          <div class="row">
+            <div><label for="f-city">From: city</label><input id="f-city"></div>
+            <div><label for="f-addr">From: street address</label><input id="f-addr"></div>
+            <div><label for="f-type">From: home type</label><input id="f-type" placeholder="Two bedroom condo"></div>
+          </div>
+          <div class="row">
+            <div><label for="t-city">To: city</label><input id="t-city"></div>
+            <div><label for="t-addr">To: street address</label><input id="t-addr"></div>
+            <div><label for="t-type">To: home type</label><input id="t-type" placeholder="Three bedroom townhouse"></div>
+          </div>
+          <div class="row">
+            <div><label for="m-date">Move date</label><input id="m-date" type="date"></div>
+            <div><label for="m-window">Arrival window</label><input id="m-window" placeholder="Arrival 8:00 to 9:00 am"></div>
+            <div><label for="m-km">Distance (km)</label><input id="m-km" type="number" min="0" step="1"></div>
+            <div><label for="m-service">Service</label><input id="m-service" value="Residential move"></div>
+          </div>
+          <div class="row">
+            <div><label for="crew">Crew size</label><select id="crew"><option value="">Choose</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></div>
+            <div><label for="truck">Truck</label><input id="truck" placeholder="20 ft truck"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Price</h2>
+          <div class="row">
+            <div><label for="p-type">Quote type</label><select id="p-type"><option value="flat">Flat price (binding)</option><option value="hourly">Hourly estimate with a cap</option></select></div>
+            <div class="hourly hide"><label for="h-rate">Crew rate ($/hour)</label><input id="h-rate" type="number" step="1" min="0"></div>
+            <div class="hourly hide"><label for="h-lo">Hours, low</label><input id="h-lo" type="number" step="0.5" min="0"></div>
+            <div class="hourly hide"><label for="h-hi">Hours, high</label><input id="h-hi" type="number" step="0.5" min="0"></div>
+          </div>
+          <div class="hint small hourly hide">The not-to-exceed cap is the high estimate plus 10 percent (blueprint 7.5). The deposit is a share of the high estimate.</div>
+          <table class="lines" id="lines" style="margin-top:12px"><thead><tr><th>Item</th><th>Detail shown to customer</th><th style="width:70px">Qty</th><th style="width:120px">Unit price ($)</th><th style="width:36px"></th></tr></thead><tbody></tbody></table>
+          <div class="actions">
+            <button class="btn alt sm" type="button" id="add-line">Add line</button>
+            <button class="btn alt sm" type="button" data-preset="heavy">Heavy item ($175 to $350)</button>
+            <button class="btn alt sm" type="button" data-preset="travel">Travel and truck fee</button>
+            <button class="btn alt sm" type="button" data-preset="boxes">Boxes or materials</button>
+          </div>
+          <p class="muted small">Prices are before HST. HST is added automatically. Do not add HST yourself.</p>
+        </div>
+
+        <div class="card">
+          <h2>What the customer sees on the scope</h2>
+          <label for="inclusions">Included (one per line)</label><textarea id="inclusions"></textarea>
+          <label for="access">Access and planned handling, confirmed (one per line)</label><textarea id="access" placeholder="Origin: 4th floor condo, freight elevator booked 8 to 12&#10;Destination: townhouse, 3 front steps"></textarea>
+          <label for="special">Special items we are handling (one per line)</label><textarea id="special" placeholder="Upright piano&#10;Glass dining table"></textarea>
+          <label for="extras">Could change the price (one per line)</label><textarea id="extras" placeholder="If the elevator is not available, a 2 flight stair carry adds about 15% to labour"></textarea>
+          <label for="inv">Inventory, optional. One room per line, like: Living room: Sectional, Coffee table, TV</label><textarea id="inv" style="min-height:110px"></textarea>
+          <label for="msg">Personal note to the customer (optional)</label><textarea id="msg"></textarea>
+          <div class="row"><div><label for="valid">Valid until</label><input id="valid" type="date"></div>
+          <div><label for="dep">Deposit percent (leave blank for automatic)</label><input id="dep" type="number" min="1" max="100" step="1" placeholder="auto"></div></div>
+        </div>
+      </div>
+
+      <aside class="totals">
+        <div class="card">
+          <h2>Live totals</h2>
+          <div id="tot-body" class="muted">Fill in the details to see totals.</div>
+          <div id="tot-err" class="err hide"></div>
+          <div class="actions" style="margin-top:14px">
+            <button class="btn alt" type="button" id="preview">Preview as customer</button>
+            <button class="btn" type="button" id="save">Save draft</button>
+            <button class="btn gold" type="button" id="send">Send to customer</button>
+          </div>
+          <div id="save-msg" class="small" style="margin-top:10px"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg-preview"><div class="dlg-h"><b>Customer preview</b><button class="btn alt sm" type="button" data-close>Close</button></div><iframe id="pv" sandbox title="Preview"></iframe></dialog>
+<dialog id="dlg-sent"><div class="dlg-h"><b id="sent-title">Quote sent</b><button class="btn alt sm" type="button" data-close>Close</button></div><div class="dlg-b" id="sent-body"></div></dialog>
+
+<script>
+(function () {
+  var $ = function (s) { return document.querySelector(s); };
+  var KEY = '';
+  try { KEY = sessionStorage.getItem('gtah_admin_key') || ''; } catch (e) {}
+  var editingId = null, leadsById = {}, previewTimer = null, lastTotals = null;
+  var CREW_RATE = { 2: 149, 3: 209, 4: 265 };
+  var DEFAULT_INCLUSIONS = ['Professional, WSIB registered moving crew', 'Truck sized for your move', 'Moving blankets and pads for furniture', 'Dollies, straps, hand trucks and basic furniture tools', 'Careful loading, transport and placement room by room'];
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function money(c) { return (c / 100).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' }); }
+  function api(path, method, body) {
+    return fetch('/api/admin/' + path, { method: method || 'GET', headers: { 'Authorization': 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (r.status === 401) { lock('That key was not accepted.'); throw new Error('401'); } return { ok: r.ok, status: r.status, j: j }; }); });
+  }
+  function show(id, on) { $(id).classList.toggle('hide', !on); }
+  function lock(msg) { try { sessionStorage.removeItem('gtah_admin_key'); } catch (e) {} KEY = ''; show('#app', false); show('#login', true); var e = $('#login-err'); e.textContent = msg || ''; e.classList.toggle('hide', !msg); }
+  function unlocked() { show('#login', false); show('#app', true); loadList(); loadLeads(); }
+
+  $('#unlock').onclick = function () {
+    KEY = $('#key').value.trim(); if (!KEY) return;
+    api('quotes').then(function (r) { if (r.ok) { try { sessionStorage.setItem('gtah_admin_key', KEY); } catch (e) {} $('#key').value = ''; unlocked(); } }).catch(function () {});
+  };
+  $('#key').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#unlock').click(); });
+  $('#logout').onclick = function () { lock(''); };
+  $('#tab-list').onclick = function () { tab('list'); loadList(); };
+  $('#tab-new').onclick = function () { newQuote(); tab('new'); };
+  function tab(w) { show('#view-list', w === 'list'); show('#view-new', w === 'new'); $('#tab-list').classList.toggle('on', w === 'list'); $('#tab-new').classList.toggle('on', w === 'new'); }
+
+  // ---------- list ----------
+  function loadList() {
+    api('quotes').then(function (r) {
+      var tb = $('#qtable tbody'); tb.innerHTML = '';
+      var q = (r.j.quotes || []);
+      show('#list-empty', q.length === 0);
+      q.forEach(function (x) {
+        var tr = document.createElement('tr');
+        tr.innerHTML = '<td><b>' + esc(x.customer_name) + '</b><div class="muted small">' + esc(x.customer_email) + '</div><div class="muted small">' + esc(x.id) + (x.version > 1 ? ' · v' + x.version : '') + '</div></td>' +
+          '<td>' + esc(x.move_date || '') + '</td><td><span class="pill ' + esc(x.quote_status) + '">' + esc(x.status_label) + '</span>' + (x.email_status && x.email_status.indexOf('failed') === 0 ? '<div class="small" style="color:#A32020">email failed</div>' : '') + '</td>' +
+          '<td class="r">' + money(x.total_cents) + '<div class="muted small">dep ' + money(x.deposit_cents) + '</div></td>' +
+          '<td>' + (x.view_count ? x.view_count + ' view' + (x.view_count > 1 ? 's' : '') : '<span class="muted">not yet</span>') + '</td>' +
+          '<td>' + esc(x.valid_until || '') + '</td><td><button class="btn alt sm" data-open="' + esc(x.id) + '">Open</button></td>';
+        tb.appendChild(tr);
+      });
+    }).catch(function () {});
+  }
+  document.addEventListener('click', function (e) {
+    var o = e.target.closest && e.target.closest('[data-open]'); if (o) openDetail(o.getAttribute('data-open'));
+    var a = e.target.closest && e.target.closest('[data-act]'); if (a) act(a.getAttribute('data-act'), a.getAttribute('data-id'));
+    var cl = e.target.closest && e.target.closest('[data-close]'); if (cl) cl.closest('dialog').close();
+  });
+
+  function openDetail(id) {
+    api('quotes/' + id).then(function (r) {
+      var q = r.j, c = q.content, t = q.totals, box = $('#detail'); box.classList.remove('hide');
+      var total = t.type === 'flat' ? money(t.total_cents) : money(t.total_low_cents) + ' to ' + money(t.total_high_cents) + ' (cap ' + money(t.cap_total_cents) + ')';
+      var btns = '';
+      if (q.quote_status === 'draft') btns += '<button class="btn" data-act="edit" data-id="' + id + '">Edit draft</button> ';
+      if (['draft', 'sent', 'viewed'].indexOf(q.quote_status) >= 0) btns += '<button class="btn gold" data-act="send" data-id="' + id + '">' + (q.quote_status === 'draft' ? 'Send to customer' : 'Resend (new link)') + '</button> ';
+      if (['sent', 'viewed', 'expired', 'withdrawn'].indexOf(q.quote_status) >= 0 && !q.superseded_by) btns += '<button class="btn alt" data-act="revise" data-id="' + id + '">Revise (new version)</button> ';
+      if (['draft', 'sent', 'viewed'].indexOf(q.quote_status) >= 0) btns += '<button class="btn bad" data-act="withdraw" data-id="' + id + '">Withdraw</button>';
+      box.innerHTML = '<h2>' + esc(c.customer.name) + ' <span class="pill ' + esc(q.quote_status) + '">' + esc(q.status_label) + '</span></h2>' +
+        '<div class="small muted">' + esc(id) + ' · version ' + q.version + ' · ' + esc(c.customer.email) + ' · ' + esc(c.customer.phone || '') + '</div>' +
+        '<p><b>' + esc(c.move.from.city) + ' to ' + esc(c.move.to.city) + '</b> on ' + esc(c.move.date) + '<br>Total: <b>' + total + '</b> · Deposit: <b>' + money(t.deposit_cents) + '</b> (' + Math.round(t.deposit_pct * 100) + '%)</p>' +
+        (q.accepted_at ? '<div class="okmsg"><b>Accepted</b> by ' + esc(q.accepted_name) + ' on ' + esc(q.accepted_at) + '. Next: collect the deposit, hold the date, book truck and crew.</div>' : '') +
+        '<div class="actions">' + btns + '</div><div id="detail-msg" class="small" style="margin:8px 0"></div>' +
+        '<h2 style="margin-top:16px">Activity</h2><table><tbody>' + (q.events || []).map(function (e) { return '<tr><td style="width:190px" class="small muted">' + esc(e.at) + '</td><td><b>' + esc(e.kind) + '</b> <span class="small muted">' + esc(e.detail || '') + '</span></td></tr>'; }).join('') + '</tbody></table>';
+      box.scrollIntoView({ behavior: 'smooth' });
+    }).catch(function () {});
+  }
+  function act(what, id) {
+    var msg = $('#detail-msg');
+    if (what === 'edit') { loadIntoForm(id); return; }
+    if (what === 'send') { doSend(id); return; }
+    if (what === 'withdraw') { if (!confirm('Withdraw this quote? The customer link will show it as withdrawn.')) return; api('quotes/' + id + '/withdraw', 'POST').then(function (r) { msg.textContent = r.ok ? 'Withdrawn.' : (r.j.message || 'Failed.'); loadList(); openDetail(id); }); }
+    if (what === 'revise') { api('quotes/' + id + '/revise', 'POST').then(function (r) { if (r.ok) loadIntoForm(r.j.id); else msg.textContent = r.j.message || 'Failed.'; }); }
+  }
+
+  // ---------- builder ----------
+  function lineRow(l) {
+    l = l || {};
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td><input class="l-label" value="' + esc(l.label || '') + '"></td><td><input class="l-detail" value="' + esc(l.detail || '') + '"></td><td><input class="l-qty" type="number" min="0" step="1" value="' + esc(l.qty == null ? 1 : l.qty) + '"></td><td><input class="l-unit" type="number" step="0.01" value="' + (l.unit_cents != null ? (l.unit_cents / 100).toFixed(2) : '') + '"></td><td><button class="btn bad sm" type="button" title="Remove line">&times;</button></td>';
+    tr.querySelector('button').onclick = function () { tr.remove(); changed(); };
+    tr.addEventListener('input', changed);
+    $('#lines tbody').appendChild(tr);
+  }
+  $('#add-line').onclick = function () { lineRow(); };
+  document.querySelectorAll('[data-preset]').forEach(function (b) {
+    b.onclick = function () {
+      var p = b.getAttribute('data-preset');
+      if (p === 'heavy') lineRow({ label: 'Heavy or specialty item', detail: 'Extra handling and equipment', qty: 1, unit_cents: 26250 });
+      if (p === 'travel') { var crew = +$('#crew').value || 3; lineRow({ label: 'Travel and truck fee', detail: 'One hour at the crew rate', qty: 1, unit_cents: (CREW_RATE[crew] || 209) * 100 }); }
+      if (p === 'boxes') lineRow({ label: 'Boxes and packing materials', detail: 'Supplied by us', qty: 1, unit_cents: 0 });
+      changed();
+    };
+  });
+  $('#p-type').onchange = function () { var h = $('#p-type').value === 'hourly'; document.querySelectorAll('.hourly').forEach(function (e) { e.classList.toggle('hide', !h); }); if (h && !$('#h-rate').value) setRate(); changed(); };
+  function setRate() { var c = +$('#crew').value; if (CREW_RATE[c]) $('#h-rate').value = CREW_RATE[c]; }
+  $('#crew').onchange = function () { if ($('#p-type').value === 'hourly') setRate(); changed(); };
+
+  function lines(txt) { return (txt || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean); }
+  function parseInventory(txt) {
+    return lines(txt).map(function (l) { var i = l.indexOf(':'); if (i < 1) return null; return { room: l.slice(0, i).trim(), items: l.slice(i + 1).split(',').map(function (s) { return s.trim(); }).filter(Boolean) }; }).filter(Boolean);
+  }
+  function collect() {
+    var type = $('#p-type').value;
+    var ls = [];
+    document.querySelectorAll('#lines tbody tr').forEach(function (tr) {
+      var label = tr.querySelector('.l-label').value.trim(); if (!label) return;
+      ls.push({ label: label, detail: tr.querySelector('.l-detail').value.trim(), qty: parseFloat(tr.querySelector('.l-qty').value) || 0, unit_cents: Math.round((parseFloat(tr.querySelector('.l-unit').value) || 0) * 100) });
+    });
+    var p = { type: type, lines: ls };
+    if (type === 'hourly') p.hourly = { rate_cents: Math.round((parseFloat($('#h-rate').value) || 0) * 100), hours_low: parseFloat($('#h-lo').value) || 0, hours_high: parseFloat($('#h-hi').value) || 0 };
+    var dep = parseFloat($('#dep').value);
+    return {
+      id: editingId || undefined, lead_id: +$('#lead').value || null,
+      customer: { name: $('#c-name').value, email: $('#c-email').value, phone: $('#c-phone').value },
+      service: $('#m-service').value,
+      move: { from: { city: $('#f-city').value, address: $('#f-addr').value, type: $('#f-type').value }, to: { city: $('#t-city').value, address: $('#t-addr').value, type: $('#t-type').value }, date: $('#m-date').value, window: $('#m-window').value, distance_km: parseFloat($('#m-km').value) || null },
+      crew: +$('#crew').value || null, truck: $('#truck').value, pricing: p,
+      deposit_pct: dep > 0 ? dep / 100 : null,
+      inclusions: lines($('#inclusions').value), access: lines($('#access').value), special_items: lines($('#special').value), extras: lines($('#extras').value),
+      inventory: parseInventory($('#inv').value), message: $('#msg').value, valid_until: $('#valid').value
+    };
+  }
+  function fill(c) {
+    $('#c-name').value = c.customer.name || ''; $('#c-email').value = c.customer.email || ''; $('#c-phone').value = c.customer.phone || '';
+    $('#m-service').value = c.service || 'Residential move';
+    $('#f-city').value = c.move.from.city || ''; $('#f-addr').value = c.move.from.address || ''; $('#f-type').value = c.move.from.type || '';
+    $('#t-city').value = c.move.to.city || ''; $('#t-addr').value = c.move.to.address || ''; $('#t-type').value = c.move.to.type || '';
+    $('#m-date').value = c.move.date || ''; $('#m-window').value = c.move.window || ''; $('#m-km').value = c.move.distance_km || '';
+    $('#crew').value = c.crew || ''; $('#truck').value = c.truck || '';
+    $('#p-type').value = c.pricing.type; $('#p-type').onchange();
+    if (c.pricing.hourly) { $('#h-rate').value = c.pricing.hourly.rate_cents / 100; $('#h-lo').value = c.pricing.hourly.hours_low; $('#h-hi').value = c.pricing.hourly.hours_high; }
+    $('#lines tbody').innerHTML = ''; (c.pricing.lines || []).forEach(lineRow);
+    $('#inclusions').value = (c.inclusions || []).join('\n'); $('#access').value = (c.access || []).join('\n'); $('#special').value = (c.special_items || []).join('\n'); $('#extras').value = (c.extras || []).join('\n');
+    $('#inv').value = (c.inventory || []).map(function (r) { return r.room + ': ' + r.items.join(', '); }).join('\n');
+    $('#msg').value = c.message || ''; $('#valid').value = c.valid_until || ''; $('#dep').value = c.deposit_pct ? Math.round(c.deposit_pct * 100) : '';
+    $('#lead').value = c.lead_id || '';
+  }
+  function addDays(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
+  function newQuote() {
+    editingId = null; $('#save-msg').textContent = ''; show('#lead-hint', false);
+    fill({ customer: {}, move: { from: {}, to: {} }, pricing: { type: 'flat', lines: [{ label: 'Local move', detail: 'Crew, truck, load, drive and unload', qty: 1, unit_cents: 0 }] }, inclusions: DEFAULT_INCLUSIONS, valid_until: addDays(7), crew: 3 });
+    $('#lead').value = ''; changed();
+  }
+  function loadIntoForm(id) {
+    api('quotes/' + id).then(function (r) {
+      if (r.j.quote_status !== 'draft') { alert('Only drafts can be edited.'); return; }
+      editingId = id; tab('new'); fill(r.j.content); $('#save-msg').textContent = 'Editing draft ' + id + (r.j.version > 1 ? ' (version ' + r.j.version + ')' : '') + '.'; changed();
+    });
+  }
+
+  // leads
+  function loadLeads() {
+    api('leads').then(function (r) {
+      var sel = $('#lead'); sel.innerHTML = '<option value="">Choose a recent lead...</option>'; leadsById = {};
+      (r.j.leads || []).forEach(function (l) {
+        leadsById[l.id] = l;
+        var o = document.createElement('option'); o.value = l.id;
+        o.textContent = '#' + l.id + '  ' + l.first_name + ' ' + l.last_name + '  ' + (l.moving_from || '') + ' to ' + (l.moving_to || '') + '  ' + (l.preferred_date || '');
+        sel.appendChild(o);
+      });
+    }).catch(function () {});
+  }
+  function cityOf(s) { return (s || '').split(',')[0].trim(); }
+  $('#lead').onchange = function () {
+    var l = leadsById[$('#lead').value]; if (!l) { show('#lead-hint', false); return; }
+    $('#c-name').value = (l.first_name + ' ' + l.last_name).trim(); $('#c-email').value = l.email || ''; $('#c-phone').value = l.phone || '';
+    $('#f-city').value = cityOf(l.moving_from); $('#t-city').value = cityOf(l.moving_to);
+    if (l.preferred_date && /^\d{4}-\d{2}-\d{2}$/.test(l.preferred_date)) $('#m-date').value = l.preferred_date;
+    if (l.estimate_distance_km) $('#m-km').value = l.estimate_distance_km;
+    var hint = $('#lead-hint'), parts = [];
+    if (l.estimate_low) parts.push('The customer saw an instant estimate of ' + money(l.estimate_low * 100) + ' to ' + money(l.estimate_high * 100) + ' (' + esc(l.estimate_job_type || '') + ').');
+    if (l.notes) parts.push('Their notes: ' + esc(l.notes));
+    if (l.estimate_inputs) parts.push('Estimator answers: ' + esc(l.estimate_inputs));
+    hint.innerHTML = parts.join('<br>'); hint.classList.toggle('hide', !parts.length);
+    changed();
+  };
+
+  // live totals
+  function changed() { clearTimeout(previewTimer); previewTimer = setTimeout(refreshTotals, 450); }
+  document.querySelectorAll('#view-new input, #view-new select, #view-new textarea').forEach(function (e) { e.addEventListener('input', changed); });
+  function refreshTotals() {
+    api('quotes/preview', 'POST', collect()).then(function (r) {
+      var err = $('#tot-err'), body = $('#tot-body');
+      if (!r.ok) { lastTotals = null; err.innerHTML = '<b>To fix:</b><ul style="margin:6px 0 0 18px;padding:0">' + (r.j.errors || [r.j.message]).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'; err.classList.remove('hide'); body.textContent = ''; return; }
+      err.classList.add('hide'); lastTotals = r.j.totals; var t = r.j.totals;
+      body.innerHTML = (t.type === 'flat'
+        ? '<div class="big">' + money(t.total_cents) + '</div><div class="muted small">Flat price including HST</div><div class="kv"><span>Subtotal</span><b>' + money(t.subtotal_cents) + '</b></div><div class="kv"><span>HST</span><b>' + money(t.hst_cents) + '</b></div>'
+        : '<div class="big" style="font-size:22px">' + money(t.total_low_cents) + ' to ' + money(t.total_high_cents) + '</div><div class="muted small">Estimate including HST</div><div class="kv"><span>Not-to-exceed</span><b>' + money(t.cap_total_cents) + '</b></div>') +
+        '<div class="kv"><span>Deposit (' + Math.round(t.deposit_pct * 100) + '%)</span><b>' + money(t.deposit_cents) + '</b></div><div class="kv"><span>Balance</span><b>' + money(t.balance_cents) + '</b></div>';
+    }).catch(function () {});
+  }
+
+  function saveDraft() {
+    var msg = $('#save-msg'); msg.textContent = 'Saving...';
+    return api('quotes', 'POST', collect()).then(function (r) {
+      if (!r.ok) { msg.innerHTML = '<span style="color:#A32020">' + esc((r.j.errors || [r.j.message]).join(' ')) + '</span>'; return null; }
+      editingId = r.j.id; msg.innerHTML = '<span style="color:#1E7A4F"><b>Saved</b> as ' + esc(r.j.id) + '.</span>'; return r.j.id;
+    });
+  }
+  $('#save').onclick = function () { saveDraft(); };
+  $('#preview').onclick = function () {
+    api('quotes/preview', 'POST', collect()).then(function (r) {
+      if (!r.ok) { refreshTotals(); alert('Please fix the problems listed under Live totals first.'); return; }
+      $('#pv').srcdoc = r.j.html; $('#dlg-preview').showModal();
+    });
+  };
+  $('#send').onclick = function () {
+    saveDraft().then(function (id) { if (id) doSend(id); });
+  };
+  function doSend(id) {
+    api('quotes/' + id).then(function (d) {
+      var c = d.j.content;
+      if (!confirm('Send this quote to ' + c.customer.name + ' (' + c.customer.email + ')?' + (d.j.quote_status !== 'draft' ? '\n\nThis creates a NEW link. The old link stops working.' : '') + '\n\nThe customer can accept it online as soon as they open it.')) return;
+      api('quotes/' + id + '/send', 'POST').then(function (r) {
+        if (!r.ok) { alert(r.j.message || 'Could not send.'); return; }
+        var b = $('#sent-body');
+        b.innerHTML = (r.j.emailed ? '<div class="okmsg"><b>Emailed to ' + esc(c.customer.email) + '</b> (a copy went to you).</div>' : '<div class="err"><b>The email did not go out</b> (' + esc(r.j.email_reason) + '). Copy the link below and send it yourself.</div>') +
+          '<label>Customer link (shown once, copy it now if you need it)</label><div class="linkbox"><input id="lnk" readonly value="' + esc(r.j.link) + '"><button class="btn" type="button" id="cp">Copy</button></div><p class="muted small">Only a fingerprint of the secret is stored, so this exact link cannot be shown again. Use Resend to make a fresh one.</p>';
+        $('#sent-title').textContent = 'Quote ' + id + ' sent';
+        $('#dlg-sent').showModal();
+        $('#cp').onclick = function () { var i = $('#lnk'); i.select(); (navigator.clipboard ? navigator.clipboard.writeText(i.value) : Promise.resolve(document.execCommand('copy'))).then(function () { $('#cp').textContent = 'Copied'; }); };
+        tab('list'); loadList(); openDetail(id);
+      });
+    });
+  }
+
+  if (KEY) { api('quotes').then(function (r) { if (r.ok) unlocked(); else lock(''); }).catch(function () {}); } else { lock(''); }
+})();
+</script>
+</body>
+</html>
