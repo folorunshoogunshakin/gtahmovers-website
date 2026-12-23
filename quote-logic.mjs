@@ -161,7 +161,8 @@ export function normalizeQuoteInput(raw, { now = new Date() } = {}) {
   const errors = [];
   const r = raw && typeof raw === "object" ? raw : {};
   const c = r.customer || {};
-  const customer = { name: str(c.name, 120), email: str(c.email, 200).toLowerCase(), phone: str(c.phone, 40) };
+  const tidyName = (n) => (n && (n === n.toUpperCase() || n === n.toLowerCase()) ? n.toLowerCase().replace(/(^|[\s\-'])([a-z])/g, (m, a, b) => a + b.toUpperCase()) : n);
+  const customer = { name: tidyName(str(c.name, 120)), email: str(c.email, 200).toLowerCase(), phone: str(c.phone, 40) };
   if (!customer.name) errors.push("Customer name is required.");
   if (!EMAIL_RE.test(customer.email)) errors.push("A valid customer email is required.");
 
@@ -305,11 +306,15 @@ function itemsFrom(arr, text, max) {
 export function parseValuable(text) {
   const t = str(text, 160);
   if (!t) return null;
-  const m = t.match(/^(.*?)[\s\-\u2013:,]*\$?\s*([\d][\d,]*(?:\.\d{1,2})?)\s*$/);
-  const name = str(m ? m[1] : t, 100);
-  if (!name) return null;
-  const value = m ? Math.min(10_000_000, Math.round(Number(m[2].replace(/,/g, "")))) : null;
-  return { name, value: Number.isFinite(value) ? value : null };
+  if (/\s[x\u00D7]\s*\d{1,3}$/i.test(t)) return { name: str(t, 100), value: null }; // "Treadmill x2" is a quantity, not a price
+  const m = t.match(/^(.*?)(?:\s*[\-\u2013:,]\s*\$?\s*|\s*\$\s*|\s+)(\d[\d,]*(?:\.\d{1,2})?)\s*$/);
+  let name = str(m ? m[1] : t, 100), value = null;
+  if (m) {
+    const n = Math.round(Number(m[2].replace(/,/g, "")));
+    const hadMark = /[\-\u2013:,$]/.test(t.slice(m[1].length));
+    if (Number.isFinite(n) && (hadMark || n >= 50)) value = Math.min(10_000_000, n); else name = str(t, 100);
+  }
+  return name ? { name, value } : null;
 }
 export function normalizeDeclaration(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
