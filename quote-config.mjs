@@ -39,9 +39,11 @@ export const QUOTE_CONFIG = {
   // stored with every acceptance so you can always show what was agreed.
   // DRAFT: have this reviewed by your lawyer and insurance broker before first use.
   terms: {
-    version: "2026-12-22-draft-1",
+    version: "2026-12-23-draft-2",
     acceptanceText:
       "I have read this quote and the terms on this page, and I accept it for everyone moving.",
+    inventoryConfirmText:
+      "The inventory I listed is complete to the best of my knowledge. I understand items that are not listed may change the price.",
     points: [
       { title: "What you are accepting", body: "The price and scope on this page. Accepting does not hold your date by itself. Your date and crew are held once the deposit is received." },
       { title: "Deposit", body: "A deposit holds your date. It is shown on this page and is credited against your final total. It is refundable until {refundHours} hours before your move start time." },
@@ -49,6 +51,7 @@ export const QUOTE_CONFIG = {
       { title: "Flat price quotes", body: "A flat price is binding for the inventory, access and services listed. If any of these materially change on the day, your crew lead will explain the difference and agree it with you before extra work begins." },
       { title: "Hourly estimate quotes", body: "An hourly estimate is not a fixed price. You are charged for actual time, and the total will not exceed the not-to-exceed figure shown on this page unless you ask us to add work." },
       { title: "Extras", body: "Anything that could change the price, such as stairs, long carries and heavy items, is listed on this page before your move. Items not listed are not charged without your agreement on the day." },
+      { title: "Your inventory and valuables", body: "Your quote is based on the inventory you list on this page. Please list everything that is moving, and any valuable, fragile or irreplaceable item, with its approximate value. Items that are not listed may change the price or may not fit on the truck, and we will explain this with you before the day. Cash, jewellery, important documents and similar irreplaceable items are best carried by you." },
       { title: "Insurance", body: "Certificates of insurance, including building requirements for condos and managed properties, are available on request. Tell us your building's requirements as early as you can." },
       { title: "Changes and questions", body: "Need to change anything? Use the request form on this page or call us. We reply within business hours." },
     ],

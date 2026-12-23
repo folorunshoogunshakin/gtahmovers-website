@@ -19,6 +19,20 @@ function shell(inner, preheader) {
 </table></td></tr></table></body></html>`;
 }
 
+
+export function describeDeclaration(d) {
+  if (!d) return "";
+  const bx = Object.entries(d.boxes || {}).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", ");
+  const it = (i) => i.name + (i.qty > 1 ? " x" + i.qty : "");
+  const out = [];
+  if (d.rooms && d.rooms.length) out.push("Inventory by room:\n" + d.rooms.map((r) => `  ${r.room}: ${r.items.map(it).join(", ")}`).join("\n"));
+  if (d.valuables && d.valuables.length) out.push("Valuables declared: " + d.valuables.map((v) => v.name + (v.value ? " ($" + v.value.toLocaleString("en-CA") + ")" : "")).join(", "));
+  if (bx) out.push("Boxes they will pack: " + bx);
+  if (d.items && d.items.length) out.push("Items they will pack: " + d.items.map(it).join(", "));
+  if (d.note) out.push("Note: " + d.note);
+  return out.join("\n");
+}
+
 export function quoteSentEmail({ content: c, totals: t, id, link, version }) {
   const fn = firstName(c.customer.name);
   const total = t.type === "flat" ? `${money(t.total_cents)} flat price, including HST` : `${money(t.total_low_cents, { cents: false })} to ${money(t.total_high_cents, { cents: false })} estimated, never above ${money(t.cap_total_cents, { cents: false })}, including HST`;
@@ -72,9 +86,7 @@ ${t.type === "flat" ? "Flat price total" : "Estimate, capped at"}: <b>${h(money(
 }
 
 export function ownerAcceptedEmail({ content: c, totals: t, id, acceptedName, acceptedAt, ip, adminUrl, declaration }) {
-  const dec = declaration && (declaration.items.length || Object.values(declaration.boxes).some(Boolean) || declaration.note)
-    ? `Customer packing: boxes ${Object.entries(declaration.boxes).filter(([, n]) => n).map(([k, n]) => n + " " + k).join(", ") || "none"}; items ${declaration.items.map((i) => i.name + (i.qty > 1 ? " x" + i.qty : "")).join(", ") || "none"}${declaration.note ? "; note: " + declaration.note : ""}`
-    : "";
+  const dec = describeDeclaration(declaration) ? "Customer inventory and packing:\n" + describeDeclaration(declaration) : "";
   const text = [
     `QUOTE ACCEPTED: ${id}`, "",
     `Customer: ${c.customer.name}  ${c.customer.phone}  ${c.customer.email}`,
@@ -114,8 +126,6 @@ export function makeQuoteMailer(env, fetchFn = fetch) {
 }
 
 export function ownerPackingEmail({ content: c, id, declaration: d, adminUrl }) {
-  const bx = Object.entries(d.boxes).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", ") || "none";
-  const text = [`Packing details updated on ${id}`, "", `Customer: ${c.customer.name}  ${c.customer.phone}  ${c.customer.email}`, `Move: ${c.move.from.city} to ${c.move.to.city} on ${c.move.date}`, "",
-    `Boxes they will pack: ${bx}`, `Items they will pack: ${d.items.map((i) => i.name + (i.qty > 1 ? " x" + i.qty : "")).join(", ") || "none"}`, d.note ? `Note: ${d.note}` : "", "", adminUrl].filter((x) => x !== "").join("\n");
-  return { subject: `Packing details ${id}: ${c.customer.name}`, text };
+  const text = [`Inventory or packing details updated on ${id}`, "", `Customer: ${c.customer.name}  ${c.customer.phone}  ${c.customer.email}`, `Move: ${c.move.from.city} to ${c.move.to.city} on ${c.move.date}`, "", describeDeclaration(d), "", adminUrl].join("\n");
+  return { subject: `Inventory updated ${id}: ${c.customer.name}`, text };
 }

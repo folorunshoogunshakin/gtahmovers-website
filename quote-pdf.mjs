@@ -201,11 +201,19 @@ export function buildQuotePdf({ id, version = 1, content: c, totals: t, terms = 
       d.para(c.boxes.map((b) => `${sizeLabel[b.size]}: ${b.we ? b.we + " packed by us" : ""}${b.we && b.you ? ", " : ""}${b.you ? b.you + " packed by you" : ""}`).join("   |   ") + `   (total ${bt.we + bt.you})`, { size: 9, color: [0.2, 0.26, 0.23], x: M + 8, w: PW - 2 * M - 8 });
     }
   }
-  if (declaration && (declaration.items.length || Object.values(declaration.boxes).some(Boolean) || declaration.note)) {
-    d.heading("What you told us you will pack yourself");
+  const hasDecl = declaration && (declaration.rooms.length || declaration.valuables.length || declaration.items.length || Object.values(declaration.boxes).some(Boolean) || declaration.note);
+  if (hasDecl) {
+    const it = (i) => i.name + (i.qty > 1 ? " x" + i.qty : "");
+    d.heading(`Inventory declared by the customer${declaration.declared_at ? " (" + formatDateTimeToronto(declaration.declared_at) + ")" : ""}`);
+    if (declaration.rooms.length) {
+      const n = declaration.rooms.reduce((a, r) => a + r.items.reduce((m, i) => m + i.qty, 0), 0);
+      d.para(`${n} items in ${declaration.rooms.length} room${declaration.rooms.length === 1 ? "" : "s"}, listed by the customer on the quote page.`, { size: 9, color: MUTED, after: 3 });
+      for (const r of declaration.rooms) { d.para(r.room, { bold: true, size: 9.5, after: 0 }); d.para(r.items.map(it).join(", "), { size: 9, color: [0.2, 0.26, 0.23], after: 4, x: M + 8, w: PW - 2 * M - 8 }); }
+    }
+    if (declaration.valuables.length) { d.para("Valuable, fragile or irreplaceable items", { bold: true, size: 9.5, after: 0 }); d.para(declaration.valuables.map((v) => v.name + (v.value ? " ($" + v.value.toLocaleString("en-CA") + ")" : "")).join(", "), { size: 9, color: [0.2, 0.26, 0.23], x: M + 8, w: PW - 2 * M - 8 }); }
     const bx = BOX_SIZES.filter(([k]) => declaration.boxes[k]).map(([k, lab]) => `${declaration.boxes[k]} ${lab.toLowerCase()}`);
-    if (bx.length) d.para("Boxes: " + bx.join(", "), { size: 9.5 });
-    if (declaration.items.length) d.para("Items: " + declaration.items.map((i) => i.name + (i.qty > 1 ? " x" + i.qty : "")).join(", "), { size: 9.5 });
+    if (bx.length) d.para("Boxes the customer will pack: " + bx.join(", "), { size: 9.5 });
+    if (declaration.items.length) d.para("Items the customer will pack or carry: " + declaration.items.map(it).join(", "), { size: 9.5 });
     if (declaration.note) d.para("Note: " + declaration.note, { size: 9.5 });
   }
 
@@ -239,6 +247,9 @@ export function buildQuotePdf({ id, version = 1, content: c, totals: t, terms = 
   for (const r of c.inventory) for (const i of r.items) rows.push([r.room, i.name, i.qty, i.by === "you" ? "You" : "Us"]);
   for (const b of c.boxes || []) { if (b.we) rows.push(["Boxes", sizeLabel[b.size] + " boxes", b.we, "Us"]); if (b.you) rows.push(["Boxes", sizeLabel[b.size] + " boxes", b.you, "You"]); }
   if (declaration) {
+    const have = new Set(rows.map((r) => String(r[1]).toLowerCase()));
+    for (const rm of declaration.rooms) for (const i of rm.items) if (!have.has(i.name.toLowerCase())) { rows.push([rm.room, i.name, i.qty, "Us"]); have.add(i.name.toLowerCase()); }
+    for (const v of declaration.valuables) rows.push(["Valuable", v.name + (v.value ? " ($" + v.value.toLocaleString("en-CA") + ")" : ""), 1, "Us"]);
     for (const [k, lab] of BOX_SIZES) if (declaration.boxes[k]) rows.push(["You said", lab + " boxes (customer packed)", declaration.boxes[k], "You"]);
     for (const i of declaration.items) rows.push(["You said", i.name, i.qty, "You"]);
   }

@@ -4,11 +4,12 @@
 import { QUOTE_CONFIG as Q } from "./quote-config.mjs";
 import {
   newQuoteId, newToken, hashToken, safeEqual, TOKEN_RE, ID_RE, contentFingerprint,
-  normalizeQuoteInput, normalizeDeclaration, declarationIsEmpty, computeTotals, effectiveStatus, torontoToday, addDays, endOfDayToronto, STATUS_LABEL,
+  normalizeQuoteInput, normalizeDeclaration, declarationIsEmpty, declaredItemCount, canonicalJson, sha256Hex, computeTotals, effectiveStatus, torontoToday, addDays, endOfDayToronto, STATUS_LABEL,
 } from "./quote-logic.mjs";
 import { renderQuotePage, renderNoticePage } from "./quote-render.mjs";
 import { quoteSentEmail, acceptedCustomerEmail, ownerAcceptedEmail, ownerMessageEmail, ownerPackingEmail } from "./quote-mail.mjs";
 import { buildQuotePdf, pdfToBase64 } from "./quote-pdf.mjs";
+import { buildBaseline } from "./quote-baseline.mjs";
 
 const iso = (d) => d.toISOString();
 const ok = (json, status = 200) => ({ status, json });
@@ -147,7 +148,7 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return ok({
       status: "ok", id, version: row.version, parent_id: row.parent_id, superseded_by: row.superseded_by, quote_status: status, status_label: STATUS_LABEL[status],
       content, totals, sent_at: row.sent_at, first_viewed_at: row.first_viewed_at, view_count: row.view_count, accepted_at: row.accepted_at,
-      accepted_name: row.accepted_name, email_status: row.email_status, declaration: await latestDeclaration(id), events: await store.events(id),
+      accepted_name: row.accepted_name, email_status: row.email_status, declaration: await latestDeclaration(id), planned_items: content.inventory ? content.inventory.reduce((n, r) => n + r.items.reduce((m, i) => m + (typeof i === "string" ? 1 : i.qty || 1), 0), 0) : 0, events: await store.events(id),
     });
   }
 
@@ -164,9 +165,8 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
   async function latestDeclaration(id) {
     try {
       const evs = await store.events(id);
-      for (let i = evs.length - 1; i >= 0; i--) if (evs[i].kind === "packing_declared") {
-        const j = JSON.parse(evs[i].detail);
-        return normalizeDeclaration({ boxes: j.boxes, items_text: (j.items || []).map((x) => x.name + (x.qty > 1 ? " x" + x.qty : "")).join("\n"), note: j.note });
+      for (let i = evs.length - 1; i >= 0; i--) {
+        if (evs[i].kind === "packing_declared") return { ...normalizeDeclaration(JSON.parse(evs[i].detail)), declared_at: evs[i].at };
       }
     } catch { /* no declaration */ }
     return null;
@@ -213,7 +213,7 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return { status: 200, html };
   }
 
-  async function accept({ id, token, name, agree }, ctx = {}) {
+  async function accept({ id, token, name, agree, inventory_confirmed }, ctx = {}) {
     const c = await checkToken(id, token, ctx);
     if (c.tooMany) return bad("Too many attempts. Please call us.", 429);
     if (c.invalid) return bad("This link is not valid. Please check your latest email or call us.", 404);
@@ -227,6 +227,11 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     if (agree !== true) return bad("Please confirm you have read the quote and terms.", 400);
 
     const { content, totals, terms } = parse(row);
+    const declaredNow = await latestDeclaration(row.id);
+    if (content.require_inventory === true) {
+      if (declaredItemCount(declaredNow) < 1) return bad("Please list your items by room in the Inventory section before accepting.", 400, { field: "inventory" });
+      if (inventory_confirmed !== true) return bad("Please tick the box to confirm your inventory is complete.", 400, { field: "inventory" });
+    }
     const hash = await contentFingerprint({ content, totals, terms });
     if (row.content_hash && hash !== row.content_hash) {
       await event(row.id, "integrity_error", ctx);
@@ -236,9 +241,10 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     const done = await store.accept(row.id, { at, name: typed, ip: ctx.ip || null, ua: ctx.ua ? ctx.ua.slice(0, 200) : null, terms_version: terms ? terms.version : Q.terms.version, hash });
     if (!done) return ok({ status: "ok", already: true });
     await event(row.id, "accepted", ctx, typed);
+    if (declaredNow) await event(row.id, "inventory_snapshot", ctx, JSON.stringify({ declaration: declaredNow, confirmed: inventory_confirmed === true, sha256: await sha256Hex(canonicalJson({ ...declaredNow, declared_at: undefined })) }));
 
     const link = `${baseUrl}/quote-accept?id=${row.id}&token=${token}`;
-    const declaration = await latestDeclaration(row.id);
+    const declaration = declaredNow;
     let attachments;
     try {
       const fresh = { ...row, status: "accepted", accepted_name: typed, accepted_at: at, accepted_ip: ctx.ip || null, accepted_hash: hash, accepted_terms_version: terms ? terms.version : Q.terms.version };
@@ -266,7 +272,7 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return ok({ status: "ok" });
   }
 
-  async function packing({ id, token, boxes, items_text, note }, ctx = {}) {
+  async function packing({ id, token, boxes, items_text, note, rooms, valuables_text }, ctx = {}) {
     const c = await checkToken(id, token, ctx);
     if (c.tooMany) return bad("Too many attempts. Please call us.", 429);
     if (c.invalid) return bad("This link is not valid. Please check your latest email or call us.", 404);
@@ -274,7 +280,7 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     if (row.status === "withdrawn" || row.status === "superseded") return bad("This quote can no longer be changed online. Please call us.", 409);
     const since = iso(new Date(now().getTime() - 3600 * 1000));
     if (ctx.ip && (await store.countEvents({ kind: "packing_declared", ip: ctx.ip, since })) >= 20) return bad("Too many updates. Please call us.", 429);
-    const declaration = normalizeDeclaration({ boxes, items_text, note });
+    const declaration = normalizeDeclaration({ boxes, items_text, note, rooms, valuables_text });
     await event(row.id, "packing_declared", ctx, JSON.stringify(declaration));
     if (row.status === "accepted" && !declarationIsEmpty(declaration)) {
       const { content } = parse(row);
@@ -300,5 +306,33 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return { status: 200, bytes: pdfFor(row, await latestDeclaration(row.id)), filename: `GTAH-Movers-Quote-${row.id}.pdf` };
   }
 
-  return { saveDraft, previewHtml, send, withdraw, revise, getAdmin, list, leads, viewPage, accept, message, packing, pdf, adminPdf };
+  // ---------- baseline and duplicate (admin) ----------
+  function baseline(body) {
+    const b = buildBaseline((body && body.inputs) || {}, { basis: body && body.basis });
+    if (b.status !== "ok") return bad(b.message || "No instant baseline for these inputs. Price this one by hand.", 422, { reason: b.reason || b.status });
+    return ok({ status: "ok", baseline: b });
+  }
+
+  async function duplicate(id, ctx = {}) {
+    const row = ID_RE.test(id || "") ? await store.get(id) : null;
+    if (!row) return bad("Unknown quote.", 404);
+    const { content } = parse(row);
+    content.valid_until = addDays(torontoToday(now()), Q.defaultValidDays);
+    delete content.lead_id; content.lead_id = row.lead_id || null;
+    const n = normalizeQuoteInput({ ...content, valid_until: content.valid_until }, { now: now() });
+    const c = n.ok ? n.content : content;
+    const totals = n.ok ? n.totals : computeTotals(content.pricing, content.move.date, content.deposit_pct);
+    const newId = await freshId(); const t = iso(now());
+    await store.insert({
+      id: newId, version: 1, parent_id: row.id, status: "draft", lead_id: row.lead_id,
+      customer_name: c.customer.name, customer_email: c.customer.email, customer_phone: c.customer.phone || null,
+      move_date: c.move.date, valid_until: c.valid_until, content_json: JSON.stringify(c), totals_json: JSON.stringify(totals),
+      total_cents: totals.headline_cents, deposit_cents: totals.deposit_cents, created_at: t, updated_at: t,
+    });
+    await event(row.id, "duplicated", ctx, newId);
+    await event(newId, "created", ctx, "new quote based on " + row.id);
+    return ok({ status: "ok", id: newId }, 201);
+  }
+
+  return { saveDraft, previewHtml, send, withdraw, revise, getAdmin, list, leads, viewPage, accept, message, packing, pdf, adminPdf, baseline, duplicate };
 }

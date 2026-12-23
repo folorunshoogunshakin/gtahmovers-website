@@ -130,7 +130,7 @@ input[type=text]:focus,textarea:focus{border-color:var(--green)}
 .mbar div{flex:1;line-height:1.2}.mbar small{display:block;color:var(--muted);font-size:12.5px}.mbar b{font-size:19px}.mbar .btn{width:auto;padding:13px 20px;font-size:16px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 .noticewrap{max-width:620px;margin:56px auto;padding:0 20px}.noticeh{font-size:30px;margin-bottom:12px}.mw280{max-width:280px}.mt14{margin-top:14px}.mt12{margin-top:12px}.mw260{max-width:260px}.termsdl{padding:4px 16px 16px;margin:0}.g1{grid-template-columns:1fr}.btn svg{width:16px;height:16px;vertical-align:-3px;margin-right:6px}
-.pk{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.pk label.f{margin-top:0}input[type=number]{width:100%;font:inherit;padding:12px 14px;border:1.5px solid #C9D2CC;border-radius:10px;background:#fff;color:inherit}input[type=number]:focus{border-color:var(--green);outline:none}.it{display:inline-block;margin:0 14px 4px 0}.it b{color:var(--deep)}.it em{font-style:normal;font-size:12px;font-weight:700;color:var(--bronze);background:#F4ECE0;border-radius:999px;padding:1px 8px;margin-left:4px}@media(max-width:520px){.pk{grid-template-columns:repeat(2,1fr)}}
+.subh{font-size:15px;margin:20px 0 6px;color:var(--deep)}.rm{margin-top:12px}.rm-name{font-weight:700;margin-bottom:6px}.rm-items{min-height:70px}input.rm-name{width:100%;font:inherit;padding:10px 14px;border:1.5px solid #C9D2CC;border-radius:10px}.pk{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.pk label.f{margin-top:0}input[type=number]{width:100%;font:inherit;padding:12px 14px;border:1.5px solid #C9D2CC;border-radius:10px;background:#fff;color:inherit}input[type=number]:focus{border-color:var(--green);outline:none}.it{display:inline-block;margin:0 14px 4px 0}.it b{color:var(--deep)}.it em{font-style:normal;font-size:12px;font-weight:700;color:var(--bronze);background:#F4ECE0;border-radius:999px;padding:1px 8px;margin-left:4px}@media(max-width:520px){.pk{grid-template-columns:repeat(2,1fr)}}
 @media print{.mbar,.top-meta .noprint,form,.noprint{display:none!important}body{background:#fff}.hero{background:#fff;color:#000;padding:10px 0}.hero h1,.hero p.sub,.eyebrow{color:#000}.chip{color:#000;border-color:#999}.wrap{margin:0;padding:0}.route,.card{box-shadow:none}.grid{grid-template-columns:1fr}.side{position:static;order:0}details.rooms>*{display:block!important}}
 `;
 
@@ -167,17 +167,36 @@ function inventoryBlock(inv, boxes = []) {
   return `<details class="rooms"><summary><span>${h(label)}</span></summary>${inv.map((r) => `<div class="room"><h4>${h(r.room)}</h4><p>${r.items.map(itemHtml).join("")}</p></div>`).join("")}${boxRow}</details>`;
 }
 
+const itemsText = (items) => (items || []).map((i) => (typeof i === "string" ? i : i.name + (i.qty > 1 ? " x" + i.qty : ""))).join("\n");
+function roomBlock(name, text, dis) {
+  return `<div class="rm"><input class="rm-name" type="text" maxlength="60" value="${h(name)}" aria-label="Room name"${dis}><textarea class="rm-items" maxlength="3000" aria-label="Items in ${h(name)}" placeholder="One item per line, or separated by commas. Use x2 for quantity, like: Sofa, Lamp x2"${dis}>${h(text)}</textarea></div>`;
+}
 function packingCard(v) {
-  const d = v.declaration || { boxes: {}, items: [], note: "" };
+  const c = v.content, d = v.declaration || null;
   const dis = v.preview ? " disabled" : "";
-  const boxes = BOX_SIZES.map(([k, lab]) => `<div><label class="f" for="pk-${k}">${lab}</label><input id="pk-${k}" name="${k}" type="number" min="0" max="500" inputmode="numeric" placeholder="0" value="${d.boxes && d.boxes[k] ? h(d.boxes[k]) : ""}"${dis}></div>`).join("");
-  const items = (d.items || []).map((i) => i.name + (i.qty > 1 ? " x" + i.qty : "")).join("\n");
-  return `<section class="card noprint" id="packing" aria-labelledby="h-pack"><p class="sec-eyebrow">Packing</p><h2 id="h-pack">Packing some of it yourself?</h2>
-    <p class="lede">Tell us how many boxes you will pack, and any items you are handling yourself. It goes on your move-day inventory, so everything is counted at pickup and again at delivery. You can update it any time before your move.</p>
-    <form data-quote-form="packing" novalidate><div class="pk mt14">${boxes}</div>
-    <label class="f" for="pk-items">Other items you will pack yourself</label><textarea id="pk-items" name="items_text" maxlength="3000" placeholder="One per line or separated by commas, for example: Books x6, Lamp x2, Garage tools"${dis}>${h(items)}</textarea>
-    <label class="f" for="pk-note">Anything else we should know</label><input id="pk-note" name="note" type="text" maxlength="500" value="${h(d.note || "")}"${dis}>
-    <div class="mt12 mw260"><button class="btn ghost" type="submit"${dis}>Save packing details</button></div><div class="msg" role="status" aria-live="polite"></div></form></section>`;
+  const need = c.require_inventory === true;
+  let rooms;
+  if (d && d.rooms.length) rooms = d.rooms.map((r) => [r.room, itemsText(r.items)]);
+  else if (c.inventory.length) rooms = c.inventory.map((r) => [r.room, itemsText(r.items)]);
+  else rooms = ["Living room", "Kitchen", "Bedroom 1", "Bedroom 2", "Basement or storage", "Garage or outdoor"].map((n) => [n, ""]);
+  const dd = d || { boxes: {}, items: [], valuables: [], note: "" };
+  const boxes = BOX_SIZES.map(([k, lab]) => `<div><label class="f" for="pk-${k}">${lab}</label><input id="pk-${k}" name="${k}" type="number" min="0" max="500" inputmode="numeric" placeholder="0" value="${dd.boxes && dd.boxes[k] ? h(dd.boxes[k]) : ""}"${dis}></div>`).join("");
+  const val = (dd.valuables || []).map((x) => x.name + (x.value ? " - $" + x.value : "")).join("\n");
+  return `<section class="card noprint" id="packing" aria-labelledby="h-pack"><p class="sec-eyebrow">Inventory${need ? ", required to accept" : ""}</p><h2 id="h-pack">Your inventory</h2>
+    <p class="lede">List what is moving, room by room. It protects you and us: our crew counts against this list at pickup and again at delivery, and your price is based on it.${c.inventory.length && !(d && d.rooms.length) ? " We have started it from what we discussed. Please correct it." : ""}</p>
+    <form data-quote-form="packing" id="packing-form" novalidate>
+    <h3 class="subh">1. Your items, room by room</h3>
+    <div class="rooms-list" id="rooms-list">${rooms.map(([n, t]) => roomBlock(n, t, dis)).join("")}</div>
+    <div class="mt12 mw260"><button class="btn ghost" type="button" data-add-room${dis}>Add a room</button></div>
+    <h3 class="subh">2. Valuable, fragile or irreplaceable items</h3>
+    <p class="fine">Art, jewellery, electronics, instruments, antiques. One per line with its approximate value, like: Painting - $2,500</p>
+    <textarea id="pk-val" name="valuables_text" maxlength="3000" aria-label="Valuable items"${dis}>${h(val)}</textarea>
+    <h3 class="subh">3. Packing some of it yourself?</h3>
+    <p class="fine">How many boxes will you pack, and which items are you handling yourself?</p>
+    <div class="pk">${boxes}</div>
+    <label class="f" for="pk-items">Items you will pack or carry yourself</label><textarea id="pk-items" name="items_text" maxlength="3000" placeholder="For example: Books x6, Lamp x2, Garage tools"${dis}>${h(itemsText(dd.items))}</textarea>
+    <label class="f" for="pk-note">Anything else we should know</label><input id="pk-note" name="note" type="text" maxlength="500" value="${h(dd.note || "")}"${dis}>
+    <div class="mt12 mw260"><button class="btn ghost" type="submit"${dis}>Save inventory</button></div><div class="msg" role="status" aria-live="polite"></div></form></section>`;
 }
 
 function sidePanel(v) {
@@ -202,6 +221,7 @@ function sidePanel(v) {
         <label class="f" for="acc-name">Type your full name to accept</label>
         <input id="acc-name" name="name" type="text" autocomplete="name" maxlength="120" required${dis} value="">
         <label class="agree"><input type="checkbox" name="agree" required${dis}><span>${h(v.terms ? v.terms.acceptanceText : Q.terms.acceptanceText)}</span></label>
+        ${c.require_inventory === true ? `<label class="agree"><input type="checkbox" name="inv_ok" required${dis}><span>${h((v.terms && v.terms.inventoryConfirmText) || Q.terms.inventoryConfirmText)}</span></label>` : ""}
         <button class="btn" type="submit"${dis}>${v.preview ? "Preview only" : "Accept this quote"}</button>
         <div class="msg" role="status" aria-live="polite"></div>
         <p class="fine">Accepting confirms the price and scope. Your date is held when the deposit is received.</p>
@@ -283,6 +303,12 @@ ${open && !v.preview ? `<div class="mbar"><div><small>${t.type === "flat" ? "Fla
 const CLIENT_JS = `(function(){
 var q=new URLSearchParams(location.search),id=q.get('id')||'',tok=q.get('token')||'';
 function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{ok:r.ok,j:j}})})}
+function packingBody(){var pf=document.getElementById('packing-form');if(!pf)return null;var b={boxes:{},rooms:[]};['small','medium','large','wardrobe'].forEach(function(k){b.boxes[k]=pf.elements[k].value});
+ pf.querySelectorAll('.rm').forEach(function(r){b.rooms.push({room:r.querySelector('.rm-name').value,items_text:r.querySelector('.rm-items').value})});
+ b.valuables_text=pf.elements.valuables_text.value;b.items_text=pf.elements.items_text.value;b.note=pf.elements.note.value;return b}
+function grow(t){t.style.height='auto';t.style.height=Math.max(90,t.scrollHeight+4)+'px'}
+document.querySelectorAll('.rm-items').forEach(grow);document.addEventListener('input',function(e){if(e.target.classList&&e.target.classList.contains('rm-items'))grow(e.target)});
+document.querySelectorAll('[data-add-room]').forEach(function(btn){btn.addEventListener('click',function(){var d=document.createElement('div');d.className='rm';var i=document.createElement('input');i.type='text';i.className='rm-name';i.maxLength=60;i.placeholder='Room name';var t=document.createElement('textarea');t.className='rm-items';t.maxLength=3000;t.placeholder='One item per line, or separated by commas. Use x2 for quantity';d.appendChild(i);d.appendChild(t);document.getElementById('rooms-list').appendChild(d);i.focus()})});
 document.querySelectorAll('[data-quote-form]').forEach(function(f){
  f.addEventListener('submit',function(e){e.preventDefault();
   var kind=f.getAttribute('data-quote-form'),msg=f.querySelector('.msg'),btn=f.querySelector('button[type=submit]');
@@ -290,14 +316,18 @@ document.querySelectorAll('[data-quote-form]').forEach(function(f){
   var body={id:id,token:tok};
   if(kind==='accept'){body.name=f.name.value.trim();body.agree=f.agree.checked;
    if(body.name.length<3||body.name.indexOf(' ')<1){msg.className='msg err';msg.textContent='Please type your full name, first and last.';f.name.focus();return}
-   if(!body.agree){msg.className='msg err';msg.textContent='Please tick the box to confirm you have read the quote and terms.';return}}
-  else if(kind==='packing'){body.boxes={};['small','medium','large','wardrobe'].forEach(function(k){body.boxes[k]=f.elements[k].value});body.items_text=f.items_text.value;body.note=f.note.value}
+   if(!body.agree){msg.className='msg err';msg.textContent='Please tick the box to confirm you have read the quote and terms.';return}
+   if(f.inv_ok){body.inventory_confirmed=f.inv_ok.checked;if(!f.inv_ok.checked){msg.className='msg err';msg.textContent='Please tick the box to confirm your inventory is complete.';return}}}
+  else if(kind==='packing'){Object.assign(body,packingBody())}
   else{body.message=f.message.value.trim();if(body.message.length<3){msg.className='msg err';msg.textContent='Please type your message.';return}}
   btn.disabled=true;
-  post(kind==='accept'?'/api/quote/accept':kind==='packing'?'/api/quote/packing':'/api/quote/message',body).then(function(r){
+  var go=function(){return post(kind==='accept'?'/api/quote/accept':kind==='packing'?'/api/quote/packing':'/api/quote/message',body).then(function(r){
    if(r.ok){ if(kind==='accept'){location.reload();return} msg.className='msg ok';if(kind==='packing'){msg.textContent='Saved. Thank you. This is on your move-day inventory.'}else{msg.textContent='Thanks. We have your message and will reply during business hours.';f.message.value=''}btn.disabled=false}
    else{msg.className='msg err';msg.textContent=(r.j&&r.j.message)||'Something went wrong. Please call us.';btn.disabled=false}
-  }).catch(function(){msg.className='msg err';msg.textContent='We could not reach the server. Please try again or call us.';btn.disabled=false});
+  }).catch(function(){msg.className='msg err';msg.textContent='We could not reach the server. Please try again or call us.';btn.disabled=false})};
+  var pb=kind==='accept'?packingBody():null;
+  if(pb){post('/api/quote/packing',Object.assign({id:id,token:tok},pb)).then(function(r){if(!r.ok){msg.className='msg err';msg.textContent=(r.j&&r.j.message)||'We could not save your inventory. Please try again.';btn.disabled=false;return}go()}).catch(function(){msg.className='msg err';msg.textContent='We could not reach the server. Please try again or call us.';btn.disabled=false})}
+  else go();
  })});
 document.querySelectorAll('[data-print]').forEach(function(b){b.addEventListener('click',function(){window.print()})});
 window.addEventListener('beforeprint',function(){document.querySelectorAll('details').forEach(function(d){d.open=true})});

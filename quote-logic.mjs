@@ -231,6 +231,8 @@ export function normalizeQuoteInput(raw, { now = new Date() } = {}) {
     extras: list(r.extras, 20, 200),
     inventory,
     boxes,
+    require_inventory: r.require_inventory !== false,
+    baseline: normalizeBaselineRecord(r.baseline),
     message: str(r.message, 1200),
     valid_until: validUntil,
   };
@@ -291,20 +293,54 @@ export function boxTotals(boxes = []) {
   return boxes.reduce((a, b) => ({ we: a.we + (b.we || 0), you: a.you + (b.you || 0) }), { we: 0, you: 0 });
 }
 
-// What the customer tells us on the page: boxes they will pack and other items they will pack.
+// What the customer tells us on the page: boxes and items they pack themselves,
+// their inventory by room, and valuables. Accepts the form shape (items_text,
+// rooms[].items_text, valuables_text) and the stored shape (items arrays).
+function itemsFrom(arr, text, max) {
+  const out = [];
+  const pieces = Array.isArray(arr) ? arr.map((i) => (typeof i === "string" ? i : i && i.name ? i.name + (i.qty > 1 ? " x" + i.qty : "") : "")) : String(typeof text === "string" ? text.slice(0, 4000) : "").split(/[\n,;]+/);
+  for (const piece of pieces) { const it = parseItemToken(piece); if (it) out.push(it); if (out.length >= max) break; }
+  return out;
+}
+export function parseValuable(text) {
+  const t = str(text, 160);
+  if (!t) return null;
+  const m = t.match(/^(.*?)[\s\-\u2013:,]*\$?\s*([\d][\d,]*(?:\.\d{1,2})?)\s*$/);
+  const name = str(m ? m[1] : t, 100);
+  if (!name) return null;
+  const value = m ? Math.min(10_000_000, Math.round(Number(m[2].replace(/,/g, "")))) : null;
+  return { name, value: Number.isFinite(value) ? value : null };
+}
 export function normalizeDeclaration(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
   const boxes = {};
   for (const [key] of BOX_SIZES) boxes[key] = cleanInt(r.boxes && r.boxes[key], 500);
-  const items = [];
-  for (const line of String(typeof r.items_text === "string" ? r.items_text.slice(0, 4000) : "").split(/[\n,;]+/)) {
-    const p = parseItemToken(line);
-    if (p) items.push(p);
-    if (items.length >= 80) break;
+  const rooms = [];
+  for (const rm of Array.isArray(r.rooms) ? r.rooms.slice(0, 25) : []) {
+    const name = str(rm && rm.room, 60);
+    const items = itemsFrom(rm && rm.items, rm && rm.items_text, 80);
+    if (name && items.length) rooms.push({ room: name, items });
   }
-  return { boxes, items, note: str(r.note, 500) };
+  let valuables = [];
+  if (Array.isArray(r.valuables)) valuables = r.valuables.map((v) => (v && typeof v === "object" ? parseValuable(v.name + (v.value != null ? " " + v.value : "")) : parseValuable(String(v)))).filter(Boolean).slice(0, 30);
+  else valuables = String(typeof r.valuables_text === "string" ? r.valuables_text.slice(0, 3000) : "").split(/\n+/).map(parseValuable).filter(Boolean).slice(0, 30);
+  return { boxes, items: itemsFrom(r.items, r.items_text, 80), rooms, valuables, note: str(r.note, 500) };
 }
-export const declarationIsEmpty = (d) => !d || (!d.items.length && !Object.values(d.boxes).some(Boolean) && !d.note);
+export const declarationIsEmpty = (d) => !d || (!d.items.length && !d.rooms.length && !d.valuables.length && !Object.values(d.boxes).some(Boolean) && !d.note);
+export const declaredItemCount = (d) => (d ? d.rooms.reduce((n, r) => n + r.items.reduce((m, i) => m + i.qty, 0), 0) + d.items.reduce((m, i) => m + i.qty, 0) : 0);
+
+// Internal record of how a firm quote started from the website estimator. Never shown to the customer.
+function normalizeBaselineRecord(b) {
+  if (!b || typeof b !== "object" || !b.job_type || !Array.isArray(b.steps)) return null;
+  const n = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0);
+  const i = b.inputs || {};
+  return {
+    basis: b.basis === "high" ? "high" : "low", job_type: str(b.job_type, 20), target_cents: n(b.target_cents),
+    estimate: { low_cents: n(b.estimate && b.estimate.low_cents), high_cents: n(b.estimate && b.estimate.high_cents), display_low: n(b.estimate && b.estimate.display_low), display_high: n(b.estimate && b.estimate.display_high) },
+    inputs: { homeSize: str(i.homeSize, 20), distanceKm: n(i.distanceKm), stairsFlights: n(i.stairsFlights), elevatorStatus: str(i.elevatorStatus, 20), packingRequired: !!i.packingRequired, heavyItems: n(i.heavyItems), moveDate: str(i.moveDate, 10) || null },
+    steps: (Array.isArray(b.steps) ? b.steps : []).slice(0, 24).map((x) => ({ label: str(x && x.label, 80), formula: str(x && x.formula, 220), amount_cents: x && x.amount_cents != null && Number.isFinite(Number(x.amount_cents)) ? Math.round(Number(x.amount_cents)) : null })),
+  };
+}
 
 export function effectiveStatus(row, now = new Date()) {
   if (row.status === "sent" || row.status === "viewed") {

@@ -68,7 +68,7 @@ export async function handleQuoteRoutes(request, env, url) {
 
   if (isCustomerApi) {
     if (request.method !== "POST") return json({ status: "error", message: "Method not allowed" }, 405);
-    const body = await readJson(request, p.endsWith("/packing") ? 14000 : 6000);
+    const body = await readJson(request, p.endsWith("/packing") ? 40000 : 6000);
     if (!body) return json({ status: "error", message: "Bad request" }, 400);
     const svc = serviceFor(env, request);
     const r = p.endsWith("/accept") ? await svc.accept(body, ctx) : p.endsWith("/packing") ? await svc.packing(body, ctx) : await svc.message(body, ctx);
@@ -97,6 +97,11 @@ export async function handleQuoteRoutes(request, env, url) {
   else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "send") r = await svc.send(parts[1], ctx);
   else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "withdraw") r = await svc.withdraw(parts[1], ctx);
   else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "revise") r = await svc.revise(parts[1], ctx);
+  else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "duplicate") r = await svc.duplicate(parts[1], ctx);
+  else if (parts[0] === "baseline" && parts.length === 1 && m === "POST") {
+    const body = await readJson(request);
+    r = body ? svc.baseline(body) : { status: 400, json: { status: "error", message: "Bad request" } };
+  }
   else r = { status: 404, json: { status: "not_found" } };
   return json(r.json, r.status);
 }
