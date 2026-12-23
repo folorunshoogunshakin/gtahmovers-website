@@ -129,6 +129,7 @@ input[type=text]:focus,textarea:focus{border-color:var(--green)}
 .mbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:30;background:#fff;border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));gap:12px;align-items:center;box-shadow:0 -10px 30px -18px rgba(0,0,0,.35)}
 .mbar div{flex:1;line-height:1.2}.mbar small{display:block;color:var(--muted);font-size:12.5px}.mbar b{font-size:19px}.mbar .btn{width:auto;padding:13px 20px;font-size:16px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.noticewrap{max-width:620px;margin:56px auto;padding:0 20px}.noticeh{font-size:30px;margin-bottom:12px}.mw280{max-width:280px}.mt14{margin-top:14px}.mt12{margin-top:12px}.mw260{max-width:260px}.termsdl{padding:4px 16px 16px;margin:0}.g1{grid-template-columns:1fr}.btn svg{width:16px;height:16px;vertical-align:-3px;margin-right:6px}
 @media print{.mbar,.top-meta .noprint,form,.noprint{display:none!important}body{background:#fff}.hero{background:#fff;color:#000;padding:10px 0}.hero h1,.hero p.sub,.eyebrow{color:#000}.chip{color:#000;border-color:#999}.wrap{margin:0;padding:0}.route,.card{box-shadow:none}.grid{grid-template-columns:1fr}.side{position:static;order:0}details.rooms>*{display:block!important}}
 `;
 
@@ -171,9 +172,9 @@ function sidePanel(v) {
   const validTxt = left > 1 ? `Open until ${formatDateShort(c.valid_until)} (${left} days)` : left === 1 ? `Open until tomorrow, ${formatDateShort(c.valid_until)}` : `Open until today, ${formatDateShort(c.valid_until)}`;
   let body;
   if (status === "accepted") {
-    body = `<div class="callout ok" style="margin-top:14px"><b>Accepted by ${h(v.acceptedName)}</b>${h(formatDateTimeToronto(v.acceptedAt))}</div>
+    body = `<div class="callout ok mt14"><b>Accepted by ${h(v.acceptedName)}</b>${h(formatDateTimeToronto(v.acceptedAt))}</div>
       <p class="fine">${v.depositInstructions ? h(v.depositInstructions) : "We will email you payment details for the deposit. Your date and crew are held once it is received."}</p>
-      <p class="noprint" style="margin-top:12px"><button class="btn ghost" type="button" data-print>${ICON.print.replace("<svg", '<svg style="width:16px;height:16px;vertical-align:-3px;margin-right:6px"')}Save or print this quote</button></p>`;
+      <p class="noprint mt12"><button class="btn ghost" type="button" data-print>${ICON.print}Save or print this quote</button></p>`;
   } else if (status === "sent" || status === "viewed") {
     const dis = v.preview ? " disabled" : "";
     body = `<span class="valid">${h(validTxt)}</span>
@@ -186,7 +187,7 @@ function sidePanel(v) {
         <p class="fine">Accepting confirms the price and scope. Your date is held when the deposit is received.</p>
       </form>`;
   } else {
-    body = `<div class="callout warn" style="margin-top:14px"><b>This quote can no longer be accepted online</b>Call us and we will sort it out.</div>`;
+    body = `<div class="callout warn mt14"><b>This quote can no longer be accepted online</b>Call us and we will sort it out.</div>`;
   }
   return `<aside class="side" aria-label="Quote summary and acceptance"><div class="card sum"><div class="sum-top">${head}</div><div class="sum-body">${kv}${flat ? "" : '<p class="fine">*Based on the high estimate. Your final bill reflects actual time.</p>'}${body}
     <div class="contact">${ICON.phone}<span>Questions? Call or text <a href="tel:${Q.business.phones[0].replace(/\D/g, "")}"><b>${h(Q.business.phones[0])}</b></a></span></div></div></div></aside>`;
@@ -228,18 +229,18 @@ export function renderQuotePage(v, { nonce = "" } = {}) {
   const confirmed = [...c.access, ...c.special_items.map((s) => "Special handling planned: " + s)];
   const based = (confirmed.length || c.extras.length || c.inventory.length)
     ? `<section class="card" aria-labelledby="h-based"><p class="sec-eyebrow">Scope</p><h2 id="h-based">What this price is based on</h2><p class="lede">We list this before your move, so nothing surprises you on the day. If anything below is wrong, tell us now.</p>
-       <div class="two">${confirmed.length ? `<div><h3>Planned and included</h3><ul class="ticks" style="grid-template-columns:1fr">${confirmed.map(tick).join("")}</ul></div>` : ""}
-       ${c.extras.length ? `<div><h3>Could change the price</h3><ul class="ticks warn" style="grid-template-columns:1fr">${c.extras.map(warn).join("")}</ul></div>` : ""}</div>${inventoryBlock(c.inventory)}</section>` : "";
+       <div class="two">${confirmed.length ? `<div><h3>Planned and included</h3><ul class="ticks g1">${confirmed.map(tick).join("")}</ul></div>` : ""}
+       ${c.extras.length ? `<div><h3>Could change the price</h3><ul class="ticks warn g1">${c.extras.map(warn).join("")}</ul></div>` : ""}</div>${inventoryBlock(c.inventory)}</section>` : "";
 
   const pay = `<section class="card" aria-labelledby="h-pay"><p class="sec-eyebrow">Payment</p><h2 id="h-pay">How payment works</h2><p class="lede">Here is exactly what is paid, and when. The deposit is refundable until ${Q.deposit.refundableUntilHours} hours before your move.</p>
     <ol class="steps"><li><b>Accept this quote</b><span>Confirms the price and scope. Takes a minute.</span></li><li><b>Pay the deposit</b><div class="amt">${money(t.deposit_cents)}</div><span>Holds your date and crew. Credited to your total.</span></li><li><b>Move day</b><div class="amt">${money(t.balance_cents)}${t.type === "flat" ? "" : "*"}</div><span>${t.type === "flat" ? "Balance paid before the truck is unloaded, by card or Interac e-Transfer." : "Balance after the move, based on actual time and never above the cap."}</span></li></ol></section>`;
 
   const T = v.terms || null;
   const tp = T ? T.points : termsPoints();
-  const terms = `<section class="card" aria-labelledby="h-terms"><p class="sec-eyebrow">The fine print, in plain language</p><h2 id="h-terms">Terms</h2><details class="rooms" style="margin-top:14px"><summary><span>Read the ${tp.length} points you are agreeing to</span></summary><dl class="terms" style="padding:4px 16px 16px;margin:0">${tp.map((p) => `<dt>${h(p.title)}</dt><dd>${h(p.body)}</dd>`).join("")}</dl></details></section>`;
+  const terms = `<section class="card" aria-labelledby="h-terms"><p class="sec-eyebrow">The fine print, in plain language</p><h2 id="h-terms">Terms</h2><details class="rooms mt14"><summary><span>Read the ${tp.length} points you are agreeing to</span></summary><dl class="terms termsdl">${tp.map((p) => `<dt>${h(p.title)}</dt><dd>${h(p.body)}</dd>`).join("")}</dl></details></section>`;
 
   const ask = open || st === "accepted" ? `<section class="card noprint" aria-labelledby="h-ask"><p class="sec-eyebrow">Need a change?</p><h2 id="h-ask">Ask us anything</h2><p class="lede">Different date, extra items, a building rule we should know about. Send us a note and we will reply during business hours (${h(Q.business.hours)}).</p>
-      <form data-quote-form="change" novalidate><label class="f" for="chg">Your message</label><textarea id="chg" name="message" maxlength="1500" required${v.preview ? " disabled" : ""}></textarea><div style="margin-top:12px;max-width:260px"><button class="btn ghost" type="submit"${v.preview ? " disabled" : ""}>Send message</button></div><div class="msg" role="status" aria-live="polite"></div></form></section>` : "";
+      <form data-quote-form="change" novalidate><label class="f" for="chg">Your message</label><textarea id="chg" name="message" maxlength="1500" required${v.preview ? " disabled" : ""}></textarea><div class="mt12 mw260"><button class="btn ghost" type="submit"${v.preview ? " disabled" : ""}>Send message</button></div><div class="msg" role="status" aria-live="polite"></div></form></section>` : "";
 
   const msg = c.message ? `<section class="card"><p class="sec-eyebrow">A note from GTAH Movers</p><p class="msg-from">${h(c.message).replace(/\n/g, "<br>")}</p></section>` : "";
 
@@ -249,8 +250,8 @@ export function renderQuotePage(v, { nonce = "" } = {}) {
 <div class="hero"><div class="hero-in"><p class="eyebrow">Moving quote for ${h(c.customer.name)}</p><h1>${h(title)}</h1><p class="sub">${h(formatDateLong(c.move.date))} · ${h(c.move.from.city)} to ${h(c.move.to.city)}${countdown && open ? " · " + h(countdown) : ""}</p><div class="chips">${chips}</div></div></div>
 <main class="wrap" id="main">${route}
 <div class="grid"><div class="stack">${banner(v)}${msg}
-<section class="card" aria-labelledby="h-glance"><p class="sec-eyebrow">At a glance</p><h2 id="h-glance">Your move, summarized</h2><div class="tiles" style="margin-top:14px">${tiles}</div></section>
-<section class="card" aria-labelledby="h-inc"><p class="sec-eyebrow">Included</p><h2 id="h-inc">What you get</h2><ul class="ticks" style="margin-top:14px">${c.inclusions.map(tick).join("")}</ul></section>
+<section class="card" aria-labelledby="h-glance"><p class="sec-eyebrow">At a glance</p><h2 id="h-glance">Your move, summarized</h2><div class="tiles mt14">${tiles}</div></section>
+<section class="card" aria-labelledby="h-inc"><p class="sec-eyebrow">Included</p><h2 id="h-inc">What you get</h2><ul class="ticks mt14">${c.inclusions.map(tick).join("")}</ul></section>
 <section class="card" aria-labelledby="h-price"><p class="sec-eyebrow">Price</p><h2 id="h-price">Your itemized price</h2><p class="lede">Every charge, in one place.</p>${priceTable(c, t)}</section>
 ${based}${pay}${terms}${ask}</div>${sidePanel(v)}</div></main>
 <footer class="foot"><span>${h(Q.business.name)} · ${h(Q.business.tagline)}</span><span>${Q.business.phones.map(h).join(" · ")} · <a href="mailto:${h(Q.business.email)}">${h(Q.business.email)}</a></span></footer>
@@ -281,5 +282,5 @@ window.addEventListener('beforeprint',function(){document.querySelectorAll('deta
 })();`;
 
 export function renderNoticePage({ heading, body, nonce = "" }) {
-  return `<!doctype html><html lang="en-CA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>${h(heading)} | GTAH Movers</title><style nonce="${nonce}">${CSS}</style></head><body><header class="top"><div class="top-in"><img src="/gtah-logo.png" alt="GTAH Movers" width="140" height="46"></div></header><main style="max-width:620px;margin:56px auto;padding:0 20px"><div class="card"><p class="sec-eyebrow">Your quote</p><h1 style="font-size:30px;margin-bottom:12px">${h(heading)}</h1><p class="lede">${h(body)}</p><p><a class="btn" style="max-width:280px" href="tel:${Q.business.phones[0].replace(/\D/g, "")}">Call ${h(Q.business.phones[0])}</a></p><p class="fine">Or email <a href="mailto:${h(Q.business.email)}">${h(Q.business.email)}</a>. ${h(Q.business.hours)}.</p></div></main></body></html>`;
+  return `<!doctype html><html lang="en-CA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>${h(heading)} | GTAH Movers</title><style nonce="${nonce}">${CSS}</style></head><body><header class="top"><div class="top-in"><img src="/gtah-logo.png" alt="GTAH Movers" width="140" height="46"></div></header><main class="noticewrap"><div class="card"><p class="sec-eyebrow">Your quote</p><h1 class="noticeh">${h(heading)}</h1><p class="lede">${h(body)}</p><p><a class="btn mw280" href="tel:${Q.business.phones[0].replace(/\D/g, "")}">Call ${h(Q.business.phones[0])}</a></p><p class="fine">Or email <a href="mailto:${h(Q.business.email)}">${h(Q.business.email)}</a>. ${h(Q.business.hours)}.</p></div></main></body></html>`;
 }

@@ -171,6 +171,7 @@ export function normalizeQuoteInput(raw, { now = new Date() } = {}) {
   if (!move.from.city) errors.push("Origin city is required.");
   if (!move.to.city) errors.push("Destination city is required.");
   if (!isDateStr(move.date)) errors.push("Move date must be a valid date.");
+  else if (move.date < torontoToday(now)) errors.push("Move date is in the past. Check the date.");
 
   const p = r.pricing || {};
   const type = p.type === "hourly" ? "hourly" : "flat";
