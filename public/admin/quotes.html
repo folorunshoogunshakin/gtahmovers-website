@@ -7,6 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>Quotes | GTAH Movers admin</title>
 <style>
+header.locked button{display:none}
 :root{--green:#04503D;--deep:#033025;--bronze:#936839;--bg:#F8F7F2;--line:#E4E4DE;--muted:#56625B;--bad:#A32020;--ok:#1E7A4F}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:#16251F;font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
@@ -58,7 +59,7 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
 </style>
 </head>
 <body>
-<header>
+<header class="locked">
   <h1>GTAH Movers: quotes</h1>
   <button id="tab-list" class="on" type="button">All quotes</button>
   <button id="tab-new" type="button">New quote</button>
@@ -196,12 +197,16 @@ iframe{width:100%;height:78vh;border:0;background:#F8F7F2}
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (r.status === 401) { lock('That key was not accepted.'); throw new Error('401'); } return { ok: r.ok, status: r.status, j: j }; }); });
   }
   function show(id, on) { $(id).classList.toggle('hide', !on); }
-  function lock(msg) { try { sessionStorage.removeItem('gtah_admin_key'); } catch (e) {} KEY = ''; show('#app', false); show('#login', true); var e = $('#login-err'); e.textContent = msg || ''; e.classList.toggle('hide', !msg); }
-  function unlocked() { show('#login', false); show('#app', true); loadList(); loadLeads(); }
+  function lock(msg) { document.querySelector('header').classList.add('locked'); try { sessionStorage.removeItem('gtah_admin_key'); } catch (e) {} KEY = ''; show('#app', false); show('#login', true); var e = $('#login-err'); e.textContent = msg || ''; e.classList.toggle('hide', !msg); }
+  function unlocked() { show('#login', false); show('#app', true); document.querySelector('header').classList.remove('locked'); loadList(); loadLeads(); }
 
   $('#unlock').onclick = function () {
     KEY = $('#key').value.trim(); if (!KEY) return;
-    api('quotes').then(function (r) { if (r.ok) { try { sessionStorage.setItem('gtah_admin_key', KEY); } catch (e) {} $('#key').value = ''; unlocked(); } }).catch(function () {});
+    var le = $('#login-err'); le.classList.add('hide');
+    api('quotes').then(function (r) {
+      if (r.ok) { try { sessionStorage.setItem('gtah_admin_key', KEY); } catch (e) {} $('#key').value = ''; unlocked(); }
+      else { le.textContent = 'The key was accepted but the server returned an error (' + r.status + '): ' + (r.j.message || r.j.error || 'no details') + (r.status === 500 ? ' Most likely the quotes tables have not been created in D1 yet.' : ''); le.classList.remove('hide'); }
+    }).catch(function (err) { if (String(err && err.message) !== '401') { le.textContent = 'Could not reach the server: ' + err; le.classList.remove('hide'); } });
   };
   $('#key').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#unlock').click(); });
   $('#logout').onclick = function () { lock(''); };
