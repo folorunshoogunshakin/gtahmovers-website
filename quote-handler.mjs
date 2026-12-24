@@ -7,7 +7,8 @@ import {
   normalizeQuoteInput, normalizeDeclaration, declarationIsEmpty, declaredItemCount, canonicalJson, sha256Hex, computeTotals, effectiveStatus, torontoToday, addDays, endOfDayToronto, STATUS_LABEL,
 } from "./quote-logic.mjs";
 import { renderQuotePage, renderNoticePage } from "./quote-render.mjs";
-import { quoteSentEmail, acceptedCustomerEmail, ownerAcceptedEmail, ownerMessageEmail, ownerPackingEmail } from "./quote-mail.mjs";
+import { quoteSentEmail, acceptedCustomerEmail, ownerAcceptedEmail, ownerMessageEmail, ownerPackingEmail, depositReceiptEmail, ownerDepositEmail } from "./quote-mail.mjs";
+import { createDepositSession } from "./quote-pay.mjs";
 import { buildQuotePdf, pdfToBase64 } from "./quote-pdf.mjs";
 import { buildBaseline } from "./quote-baseline.mjs";
 
@@ -23,7 +24,8 @@ function parse(row) {
   };
 }
 
-export function makeQuoteService({ store, mail, now = () => new Date(), rnd, baseUrl, depositInstructions = "", ownerEmail = Q.business.email }) {
+export function makeQuoteService({ store, mail, now = () => new Date(), rnd, baseUrl, depositInstructions = "", ownerEmail = Q.business.email, stripe = {} }) {
+  const payEnabled = !!stripe.secretKey;
   const adminUrl = `${baseUrl}/admin/quotes.html`;
 
   async function event(quote_id, kind, ctx = {}, detail = null) {
@@ -148,13 +150,15 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return ok({
       status: "ok", id, version: row.version, parent_id: row.parent_id, superseded_by: row.superseded_by, quote_status: status, status_label: STATUS_LABEL[status],
       content, totals, sent_at: row.sent_at, first_viewed_at: row.first_viewed_at, view_count: row.view_count, accepted_at: row.accepted_at,
-      accepted_name: row.accepted_name, email_status: row.email_status, declaration: await latestDeclaration(id), planned_items: content.inventory ? content.inventory.reduce((n, r) => n + r.items.reduce((m, i) => m + (typeof i === "string" ? 1 : i.qty || 1), 0), 0) : 0, events: await store.events(id),
+      accepted_name: row.accepted_name, email_status: row.email_status, declaration: await latestDeclaration(id), payment: await paymentFor(id), planned_items: content.inventory ? content.inventory.reduce((n, r) => n + r.items.reduce((m, i) => m + (typeof i === "string" ? 1 : i.qty || 1), 0), 0) : 0, events: await store.events(id),
     });
   }
 
   async function list() {
     const rows = await store.list(150);
-    return ok({ status: "ok", quotes: rows.map((r) => ({ ...r, quote_status: effectiveStatus(r, now()), status_label: STATUS_LABEL[effectiveStatus(r, now())] })) });
+    let paid = new Map();
+    try { for (const e of await store.paidEvents()) paid.set(e.quote_id, e); } catch { /* none */ }
+    return ok({ status: "ok", quotes: rows.map((r) => ({ ...r, deposit_paid_at: paid.has(r.id) ? paid.get(r.id).at : null, quote_status: effectiveStatus(r, now()), status_label: STATUS_LABEL[effectiveStatus(r, now())] })) });
   }
 
   async function leads() {
@@ -192,7 +196,90 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return { row };
   }
 
-  async function viewPage({ id, token }, ctx = {}, nonce = "") {
+  // ---------- deposit payment ----------
+  async function paymentFor(id) {
+    try {
+      const evs = await store.events(id);
+      for (const e of evs) if (e.kind === "deposit_paid") { try { return { ...JSON.parse(e.detail), paid_at: e.at }; } catch { return { paid_at: e.at } } }
+    } catch { /* none */ }
+    return null;
+  }
+
+  async function recordPayment(row, payment, ctx = {}, key) {
+    const detail = JSON.stringify(payment);
+    const fresh = key ? await store.addEventOnce({ quote_id: row.id, at: iso(now()), kind: "deposit_paid", detail }, key) : (await store.addEvent({ quote_id: row.id, at: iso(now()), kind: "deposit_paid", ip: ctx.ip, detail }), true);
+    if (!fresh) return false; // already recorded (duplicate webhook)
+    const { content, totals } = parse(row);
+    if (content.customer.email) {
+      const r = await mail({ to: content.customer.email, replyTo: ownerEmail, ...depositReceiptEmail({ content, totals, id: row.id, payment }) });
+      if (!r.ok) await event(row.id, "email_failed", ctx, "deposit receipt: " + r.reason);
+    }
+    const o = await mail({ to: ownerEmail, replyTo: content.customer.email, ...ownerDepositEmail({ content, totals, id: row.id, payment, adminUrl }) });
+    if (!o.ok) await event(row.id, "email_failed", ctx, "owner deposit: " + o.reason);
+    return true;
+  }
+
+  async function startPayment({ id, token }, ctx = {}) {
+    if (!payEnabled) return bad("Card payment is not switched on yet. Please pay by Interac e-Transfer or call us.", 503);
+    const c = await checkToken(id, token, ctx);
+    if (c.tooMany) return bad("Too many attempts. Please call us.", 429);
+    if (c.invalid) return bad("This link is not valid. Please check your latest email or call us.", 404);
+    const row = c.row;
+    if (row.status !== "accepted") return bad("Please accept the quote first.", 409);
+    if (await paymentFor(row.id)) return ok({ status: "ok", already_paid: true });
+    const cents = Number(row.deposit_cents) || 0;
+    if (cents < 50) return bad("There is no deposit to pay on this quote. Please call us.", 409);
+    const since = iso(new Date(now().getTime() - 3600 * 1000));
+    if (ctx.ip && (await store.countEvents({ kind: "pay_started", ip: ctx.ip, since })) >= 10) return bad("Too many attempts. Please call us.", 429);
+    const { content } = parse(row);
+    const page = `${baseUrl}/quote-accept?id=${row.id}&token=${token}`;
+    const r = await createDepositSession({
+      secretKey: stripe.secretKey, fetchFn: stripe.fetchFn, quoteId: row.id, amountCents: cents, email: content.customer.email,
+      successUrl: page + "&paid=1", cancelUrl: page + "&paid=0", productName: `Moving deposit, ${content.move.from.city} to ${content.move.to.city} on ${content.move.date}`,
+    });
+    if (!r.ok) { await event(row.id, "pay_failed", ctx, `${r.reason} ${r.detail || ""}`.trim()); return bad("We could not open the payment page. Please try again, pay by Interac e-Transfer, or call us.", 502); }
+    await event(row.id, "pay_started", ctx, r.sessionId);
+    return ok({ status: "ok", url: r.url });
+  }
+
+  // Verified Stripe event in, quick result out. Returns {status} for the HTTP layer.
+  async function stripeEvent(evt) {
+    if (!evt || typeof evt.type !== "string") return { status: 400 };
+    const okTypes = ["checkout.session.completed", "checkout.session.async_payment_succeeded"];
+    if (!okTypes.includes(evt.type)) return { status: 200, note: "ignored" };
+    const s = evt.data && evt.data.object;
+    if (!s || s.payment_status !== "paid") return { status: 200, note: "not_paid_yet" };
+    const qid = (s.metadata && s.metadata.quote_id) || s.client_reference_id;
+    const row = ID_RE.test(qid || "") ? await store.get(qid) : null;
+    if (!row) return { status: 200, note: "unknown_quote" };
+    const amount = Number(s.amount_total) || 0;
+    const payment = {
+      method: "stripe", session_id: s.id, payment_intent: s.payment_intent || null, amount_cents: amount, currency: String(s.currency || "").toLowerCase(),
+      deposit_cents: row.deposit_cents, amount_ok: amount === row.deposit_cents && String(s.currency).toLowerCase() === "cad",
+    };
+    const fresh = await recordPayment(row, payment, {}, `"session_id":"${s.id}"`);
+    return { status: 200, note: fresh ? "recorded" : "duplicate" };
+  }
+
+  // Admin: record an Interac e-Transfer (or cash) deposit by hand.
+  async function markPaid(id, { reference, amount_dollars } = {}, ctx = {}) {
+    const row = ID_RE.test(id || "") ? await store.get(id) : null;
+    if (!row) return bad("Unknown quote.", 404);
+    if (row.status !== "accepted") return bad("Only an accepted quote can have a deposit recorded.", 409);
+    if (await paymentFor(row.id)) return bad("A deposit is already recorded for this quote.", 409);
+    let cents = row.deposit_cents;
+    if (amount_dollars !== undefined && amount_dollars !== null && amount_dollars !== "") {
+      const n = Math.round(Number(amount_dollars) * 100);
+      if (!Number.isFinite(n) || n < 100 || n > 10_000_000) return bad("Enter the amount received in dollars.", 400);
+      cents = n;
+    }
+    const payment = { method: "interac", amount_cents: cents, currency: "cad", deposit_cents: row.deposit_cents, amount_ok: cents === row.deposit_cents, reference: str(reference, 80), recorded_by: "admin" };
+    await recordPayment(row, payment, ctx);
+    return ok({ status: "ok" });
+  }
+  const str = (v, n) => (typeof v === "string" ? v.trim().slice(0, n) : "");
+
+  async function viewPage({ id, token, paid }, ctx = {}, nonce = "") {
     const c = await checkToken(id, token, ctx);
     if (c.tooMany) return { status: 429, html: renderNoticePage({ heading: "Too many attempts", body: "Please wait a little while and try again, or call us.", nonce }) };
     if (c.invalid) return { status: 404, html: renderNoticePage({ heading: "We could not open this quote", body: "The link may be incomplete, or it may have been replaced by a newer email from us. Please check your latest email, or call us and we will help.", nonce }) };
@@ -208,6 +295,7 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     const html = renderQuotePage({
       id: row.id, version: row.version, status: status === "sent" ? "viewed" : status, content, totals, terms, today: torontoToday(now()),
       acceptedName: row.accepted_name, acceptedAt: row.accepted_at, depositInstructions, declaration,
+      payment: status === "accepted" ? await paymentFor(row.id) : null, payEnabled, paidReturn: paid === "1" ? "1" : paid === "0" ? "0" : "",
       pdfUrl: `/quote-accept/pdf?id=${row.id}&token=${token}`,
     }, { nonce });
     return { status: 200, html };
@@ -334,5 +422,5 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return ok({ status: "ok", id: newId }, 201);
   }
 
-  return { saveDraft, previewHtml, send, withdraw, revise, getAdmin, list, leads, viewPage, accept, message, packing, pdf, adminPdf, baseline, duplicate };
+  return { startPayment, stripeEvent, markPaid, payEnabled, saveDraft, previewHtml, send, withdraw, revise, getAdmin, list, leads, viewPage, accept, message, packing, pdf, adminPdf, baseline, duplicate };
 }

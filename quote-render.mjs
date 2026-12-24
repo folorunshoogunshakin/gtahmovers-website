@@ -211,8 +211,22 @@ function sidePanel(v) {
   const validTxt = left > 1 ? `Open until ${formatDateShort(c.valid_until)} (${left} days)` : left === 1 ? `Open until tomorrow, ${formatDateShort(c.valid_until)}` : `Open until today, ${formatDateShort(c.valid_until)}`;
   let body;
   if (status === "accepted") {
+    const pay = v.payment;
+    let payBlock;
+    if (pay) {
+      payBlock = `<div class="callout ok mt14"><b>Deposit received: ${money(pay.amount_cents)}</b>${h(formatDateTimeToronto(pay.paid_at))}. Your date and crew are held.</div>`;
+    } else if (v.paidReturn === "1") {
+      payBlock = `<div class="callout mt14 pending" data-pending><b>Thank you. We are confirming your payment.</b>This takes a few seconds. This page will update by itself.</div>`;
+    } else {
+      const note = v.paidReturn === "0" ? `<div class="callout warn mt14"><b>Payment was not completed</b>Nothing was charged. You can try again below.</div>` : "";
+      const alt = v.depositInstructions ? h(v.depositInstructions) : "Prefer Interac e-Transfer? Call or email us and we will send the details.";
+      payBlock = v.payEnabled && !v.preview
+        ? `${note}<div class="noprint mt14"><button class="btn" type="button" data-pay>Pay ${money(t.deposit_cents)} deposit by card</button><div class="msg" role="status" aria-live="polite" data-pay-msg></div></div>
+      <p class="fine">Secure card payment by Stripe. We never see or store your card number. ${alt}</p>`
+        : `<p class="fine">${v.depositInstructions ? h(v.depositInstructions) : "We will email you payment details for the deposit. Your date and crew are held once it is received."}</p>`;
+    }
     body = `<div class="callout ok mt14"><b>Accepted by ${h(v.acceptedName)}</b>${h(formatDateTimeToronto(v.acceptedAt))}</div>
-      <p class="fine">${v.depositInstructions ? h(v.depositInstructions) : "We will email you payment details for the deposit. Your date and crew are held once it is received."}</p>
+      ${payBlock}
       <p class="noprint mt12">${v.pdfUrl ? `<a class="btn" href="${h(v.pdfUrl)}">Download PDF copy</a>` : ""}</p><p class="noprint mt12"><button class="btn ghost" type="button" data-print>${ICON.print}Print this page</button></p>`;
   } else if (status === "sent" || status === "viewed") {
     const dis = v.preview ? " disabled" : "";
@@ -329,6 +343,10 @@ document.querySelectorAll('[data-quote-form]').forEach(function(f){
   if(pb){post('/api/quote/packing',Object.assign({id:id,token:tok},pb)).then(function(r){if(!r.ok){msg.className='msg err';msg.textContent=(r.j&&r.j.message)||'We could not save your inventory. Please try again.';btn.disabled=false;return}go()}).catch(function(){msg.className='msg err';msg.textContent='We could not reach the server. Please try again or call us.';btn.disabled=false})}
   else go();
  })});
+document.querySelectorAll('[data-pay]').forEach(function(b){b.addEventListener('click',function(){var m=document.querySelector('[data-pay-msg]');b.disabled=true;m.className='msg';m.textContent='Opening the secure payment page...';
+ post('/api/quote/pay',{id:id,token:tok}).then(function(r){if(r.ok&&r.j.url){location.href=r.j.url}else if(r.ok&&r.j.already_paid){location.reload()}else{m.className='msg err';m.textContent=(r.j&&r.j.message)||'Something went wrong. Please call us.';b.disabled=false}}).catch(function(){m.className='msg err';m.textContent='We could not reach the server. Please try again.';b.disabled=false})})});
+if(document.querySelector('[data-pending]')){var n=0;try{n=+sessionStorage.getItem('gtah_pay_n')||0}catch(e){}
+ if(n<12){try{sessionStorage.setItem('gtah_pay_n',String(n+1))}catch(e){}setTimeout(function(){location.reload()},5000)}}
 document.querySelectorAll('[data-print]').forEach(function(b){b.addEventListener('click',function(){window.print()})});
 window.addEventListener('beforeprint',function(){document.querySelectorAll('details').forEach(function(d){d.open=true})});
 })();`;

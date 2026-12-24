@@ -129,3 +129,38 @@ export function ownerPackingEmail({ content: c, id, declaration: d, adminUrl }) 
   const text = [`Inventory or packing details updated on ${id}`, "", `Customer: ${c.customer.name}  ${c.customer.phone}  ${c.customer.email}`, `Move: ${c.move.from.city} to ${c.move.to.city} on ${c.move.date}`, "", describeDeclaration(d), "", adminUrl].join("\n");
   return { subject: `Inventory updated ${id}: ${c.customer.name}`, text };
 }
+
+export function depositReceiptEmail({ content: c, totals: t, id, payment }) {
+  const fn = firstName(c.customer.name);
+  const paid = money(payment.amount_cents);
+  const how = payment.method === "interac" ? "Interac e-Transfer" : "card";
+  const text = [
+    `Hi ${fn},`, "",
+    `We received your deposit of ${paid} by ${how}. Your date is held.`, "",
+    `${c.move.from.city} to ${c.move.to.city}, ${formatDateLong(c.move.date)}`,
+    `Deposit received: ${paid}`,
+    `${t.type === "flat" ? "Balance due before unloading" : "Estimated balance after the move"}: ${money(Math.max(0, (t.type === "flat" ? t.total_cents : t.cap_total_cents) - payment.amount_cents))}`, "",
+    `The deposit is refundable until ${Q.deposit.refundableUntilHours} hours before your move.`, "",
+    "Your quote link is in the email we sent when you received the quote.", "",
+    `Questions? ${Q.business.phones.join(" or ")}`, "", Q.business.name,
+  ].join("\n");
+  const html = shell(`<p style="font-size:18px;margin:0 0 12px"><b>Deposit received, ${h(fn)}. Your date is held.</b></p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#E8F4EC;border-radius:12px"><tr><td style="padding:16px 20px;color:#145A39">
+<b>${h(c.move.from.city)} to ${h(c.move.to.city)}</b><br>${h(formatDateLong(c.move.date))}<br>Deposit received: <b>${h(paid)}</b> by ${h(how)}</td></tr></table>
+<p style="margin:16px 0 0;line-height:1.55;color:#56625B;font-size:14px">The deposit is credited to your total and is refundable until ${Q.deposit.refundableUntilHours} hours before your move. ${payment.method === "interac" ? "" : "Stripe will also email you a card receipt."}</p>
+<p style="margin:16px 0 0;color:#56625B;font-size:14px">Questions? Reply to this email or call ${Q.business.phones.map(h).join(" or ")}.</p>`, "Deposit received");
+  return { subject: `Deposit received. Your move on ${formatDateShort(c.move.date)} is held`, text, html };
+}
+
+export function ownerDepositEmail({ content: c, totals: t, id, payment, adminUrl }) {
+  const text = [
+    `DEPOSIT PAID: ${id}`, "",
+    `Customer: ${c.customer.name}  ${c.customer.phone}  ${c.customer.email}`,
+    `Move: ${c.move.from.city} to ${c.move.to.city} on ${c.move.date}`,
+    `Received: ${money(payment.amount_cents)} by ${payment.method === "interac" ? "Interac e-Transfer" : "card (Stripe)"}${payment.reference ? "  ref " + payment.reference : ""}`,
+    `Deposit expected: ${money(t.deposit_cents)}`,
+    payment.amount_ok === false ? "WARNING: the amount received is different from the deposit on the quote. Check it in Stripe." : "",
+    "", "Next: hold the date and book the truck and crew.", adminUrl,
+  ].filter((x) => x !== "").join("\n");
+  return { subject: `DEPOSIT PAID ${id}: ${c.customer.name}, ${c.move.date}, ${money(payment.amount_cents)}`, text };
+}

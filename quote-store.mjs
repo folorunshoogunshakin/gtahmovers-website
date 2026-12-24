@@ -34,6 +34,15 @@ export function d1QuoteStore(db) {
     async addEvent(e) {
       await db.prepare("INSERT INTO quote_events (quote_id, at, kind, ip, ua, detail) VALUES (?,?,?,?,?,?)").bind(e.quote_id ?? null, e.at, e.kind, e.ip ?? null, e.ua ?? null, e.detail ?? null).run();
     },
+    // Inserts only if no event of this kind already carries the key text (atomic, so duplicate webhooks cannot double-record).
+    async addEventOnce(e, key) {
+      const res = await db.prepare("INSERT INTO quote_events (quote_id, at, kind, ip, ua, detail) SELECT ?1, ?2, ?3, NULL, NULL, ?4 WHERE NOT EXISTS (SELECT 1 FROM quote_events WHERE kind = ?3 AND quote_id = ?1 AND instr(detail, ?5) > 0)").bind(e.quote_id, e.at, e.kind, e.detail ?? null, key).run();
+      return res.meta.changes === 1;
+    },
+    async paidEvents() {
+      const { results } = await db.prepare("SELECT quote_id, at, detail FROM quote_events WHERE kind = 'deposit_paid' ORDER BY id").all();
+      return results;
+    },
     async events(quoteId) {
       const { results } = await db.prepare("SELECT at, kind, ip, detail FROM quote_events WHERE quote_id = ? ORDER BY id").bind(quoteId).all();
       return results;

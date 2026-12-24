@@ -5,6 +5,7 @@ import { d1QuoteStore } from "./quote-store.mjs";
 import { makeQuoteService } from "./quote-handler.mjs";
 import { makeQuoteMailer } from "./quote-mail.mjs";
 import { safeEqual } from "./quote-logic.mjs";
+import { verifyStripeEvent } from "./quote-pay.mjs";
 
 const BASE_HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow, noarchive" };
 
@@ -39,6 +40,7 @@ export function serviceFor(env, request) {
     baseUrl: origin.replace(/\/$/, ""),
     depositInstructions: env.DEPOSIT_INSTRUCTIONS || "",
     ownerEmail: env.NOTIFY_TO || "buz@gtahmovers.ca",
+    stripe: { secretKey: env.STRIPE_SECRET_KEY || "" },
   });
 }
 
@@ -46,8 +48,9 @@ export async function handleQuoteRoutes(request, env, url) {
   const p = url.pathname;
   const isCustomerPage = p === "/quote-accept";
   const isCustomerPdf = p === "/quote-accept/pdf";
-  const isCustomerApi = p === "/api/quote/accept" || p === "/api/quote/message" || p === "/api/quote/packing";
+  const isCustomerApi = p === "/api/quote/accept" || p === "/api/quote/pay" || p === "/api/quote/message" || p === "/api/quote/packing";
   const isAdminApi = p.startsWith("/api/admin/");
+  if (p === "/api/stripe/webhook") return stripeWebhook(request, env);
   if (!isCustomerPage && !isCustomerPdf && !isCustomerApi && !isAdminApi) return null;
 
   const ctx = { ip: request.headers.get("CF-Connecting-IP"), ua: request.headers.get("User-Agent") };
@@ -56,7 +59,7 @@ export async function handleQuoteRoutes(request, env, url) {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     const nonce = nonceValue();
     const svc = serviceFor(env, request);
-    const r = await svc.viewPage({ id: url.searchParams.get("id"), token: url.searchParams.get("token") }, ctx, nonce);
+    const r = await svc.viewPage({ id: url.searchParams.get("id"), token: url.searchParams.get("token"), paid: url.searchParams.get("paid") }, ctx, nonce);
     return htmlResponse(r.html, r.status, nonce);
   }
 
@@ -71,7 +74,7 @@ export async function handleQuoteRoutes(request, env, url) {
     const body = await readJson(request, p.endsWith("/packing") ? 40000 : 6000);
     if (!body) return json({ status: "error", message: "Bad request" }, 400);
     const svc = serviceFor(env, request);
-    const r = p.endsWith("/accept") ? await svc.accept(body, ctx) : p.endsWith("/packing") ? await svc.packing(body, ctx) : await svc.message(body, ctx);
+    const r = p.endsWith("/pay") ? await svc.startPayment(body, ctx) : p.endsWith("/accept") ? await svc.accept(body, ctx) : p.endsWith("/packing") ? await svc.packing(body, ctx) : await svc.message(body, ctx);
     return json(r.json, r.status);
   }
 
@@ -98,10 +101,29 @@ export async function handleQuoteRoutes(request, env, url) {
   else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "withdraw") r = await svc.withdraw(parts[1], ctx);
   else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "revise") r = await svc.revise(parts[1], ctx);
   else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "duplicate") r = await svc.duplicate(parts[1], ctx);
+  else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "mark-paid") {
+    const body = await readJson(request);
+    r = await svc.markPaid(parts[1], body || {}, ctx);
+  }
   else if (parts[0] === "baseline" && parts.length === 1 && m === "POST") {
     const body = await readJson(request);
     r = body ? svc.baseline(body) : { status: 400, json: { status: "error", message: "Bad request" } };
   }
   else r = { status: 404, json: { status: "not_found" } };
   return json(r.json, r.status);
+}
+
+async function stripeWebhook(request, env) {
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  if (!env.STRIPE_WEBHOOK_SECRET) return new Response("Not configured", { status: 503 });
+  const payload = await request.text();
+  if (payload.length > 200000) return new Response("Too large", { status: 413 });
+  const evt = await verifyStripeEvent(payload, request.headers.get("Stripe-Signature"), env.STRIPE_WEBHOOK_SECRET);
+  if (!evt) return new Response("Bad signature", { status: 400 });
+  try {
+    const r = await serviceFor(env, request).stripeEvent(evt);
+    return new Response(r.note || "ok", { status: r.status });
+  } catch {
+    return new Response("Error", { status: 500 }); // Stripe retries
+  }
 }
