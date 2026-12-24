@@ -217,6 +217,13 @@ input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-it
   var DEFAULT_INCLUSIONS = ['Professional, WSIB registered moving crew', 'Truck sized for your move', 'Moving blankets and pads for furniture', 'Dollies, straps, hand trucks and basic furniture tools', 'Careful loading, transport and placement room by room'];
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function payBlock(q, id) {
+    if (q.quote_status !== 'accepted') return '';
+    var p = q.payment;
+    if (p) return '<div class="okmsg"><b>Deposit paid: ' + money(p.amount_cents) + '</b> by ' + (p.method === 'interac' ? 'Interac e-Transfer' : 'card (Stripe)') + ' on ' + esc(fmtT(p.paid_at)) + (p.reference ? ' · ref ' + esc(p.reference) : '') + (p.amount_ok === false ? ' · <b>amount differs from the quote deposit (' + money(p.deposit_cents) + '), check it</b>' : '') + '. The date is held.</div>';
+    return '<div class="card" style="padding:12px 14px;margin:10px 0"><b>Deposit not received yet (' + money(q.totals.deposit_cents) + ')</b><div class="small muted">Card payments record themselves. If they pay by Interac e-Transfer, record it here once it lands in your account.</div>' +
+      '<div class="row" style="margin-top:8px"><input id="mp-ref" type="text" maxlength="80" placeholder="e-Transfer reference (optional)" style="max-width:260px"> <input id="mp-amt" type="text" inputmode="decimal" placeholder="Amount (default ' + (q.totals.deposit_cents / 100).toFixed(2) + ')" style="max-width:200px"> <button class="btn" data-act="markpaid" data-id="' + id + '">Record deposit received</button></div></div>';
+  }
   function fmtT(iso) { if (!iso) return ''; var d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleString('en-CA', { timeZone: 'America/Toronto', dateStyle: 'medium', timeStyle: 'short' }); }
   function money(c) { return (c / 100).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' }); }
   function api(path, method, body) {
@@ -250,7 +257,7 @@ input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-it
       q.forEach(function (x) {
         var tr = document.createElement('tr');
         tr.innerHTML = '<td><b>' + esc(x.customer_name) + '</b><div class="muted small">' + esc(x.customer_email) + '</div><div class="muted small">' + esc(x.id) + (x.version > 1 ? ' · v' + x.version : '') + '</div></td>' +
-          '<td>' + esc(x.move_date || '') + '</td><td><span class="pill ' + esc(x.quote_status) + '">' + esc(x.status_label) + '</span>' + (x.email_status && x.email_status.indexOf('failed') === 0 ? '<div class="small" style="color:#A32020">email failed</div>' : '') + '</td>' +
+          '<td>' + esc(x.move_date || '') + '</td><td><span class="pill ' + esc(x.quote_status) + '">' + esc(x.status_label) + '</span>' + (x.deposit_paid_at ? ' <span class="pill accepted">Deposit paid</span>' : (x.quote_status === 'accepted' ? ' <span class="pill expired">Deposit due</span>' : '')) + (x.email_status && x.email_status.indexOf('failed') === 0 ? '<div class="small" style="color:#A32020">email failed</div>' : '') + '</td>' +
           '<td class="r">' + money(x.total_cents) + '<div class="muted small">dep ' + money(x.deposit_cents) + '</div></td>' +
           '<td>' + (x.view_count ? x.view_count + ' view' + (x.view_count > 1 ? 's' : '') : '<span class="muted">not yet</span>') + '</td>' +
           '<td>' + esc(x.valid_until || '') + '</td><td><button class="btn alt sm" data-open="' + esc(x.id) + '">Open</button></td>';
@@ -278,7 +285,7 @@ input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-it
         '<div class="small muted">' + esc(id) + ' · version ' + q.version + ' · ' + esc(c.customer.email) + ' · ' + esc(c.customer.phone || '') + '</div>' +
         '<p><b>' + esc(c.move.from.city) + ' to ' + esc(c.move.to.city) + '</b> on ' + esc(c.move.date) + '<br>Total: <b>' + total + '</b> · Deposit: <b>' + money(t.deposit_cents) + '</b> (' + Math.round(t.deposit_pct * 100) + '%)</p>' +
         (q.accepted_at ? '<div class="okmsg"><b>Accepted</b> by ' + esc(q.accepted_name) + ' on ' + esc(fmtT(q.accepted_at)) + '. Next: collect the deposit, hold the date, book truck and crew.</div>' : '') +
-        declBlock(q.declaration, q.planned_items) + baselineBlock(q) + '<div class="actions">' + btns + ' <button class="btn alt" data-act="pdf" data-id="' + id + '">Download PDF</button></div><div id="detail-msg" class="small" style="margin:8px 0"></div>' +
+        payBlock(q, id) + declBlock(q.declaration, q.planned_items) + baselineBlock(q) + '<div class="actions">' + btns + ' <button class="btn alt" data-act="pdf" data-id="' + id + '">Download PDF</button></div><div id="detail-msg" class="small" style="margin:8px 0"></div>' +
         '<h2 style="margin-top:16px">Activity</h2><table><tbody>' + (q.events || []).map(function (e) { return '<tr><td style="width:190px" class="small muted">' + esc(fmtT(e.at)) + '</td><td><b>' + esc(e.kind) + '</b> <span class="small muted">' + esc(e.detail || '') + '</span></td></tr>'; }).join('') + '</tbody></table>';
       box.scrollIntoView({ behavior: 'smooth' });
     }).catch(function () {});
@@ -312,6 +319,7 @@ input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-it
     if (what === 'edit') { loadIntoForm(id); return; }
     if (what === 'send') { doSend(id); return; }
     if (what === 'withdraw') { if (!confirm('Withdraw this quote? The customer link will show it as withdrawn.')) return; api('quotes/' + id + '/withdraw', 'POST').then(function (r) { msg.textContent = r.ok ? 'Withdrawn.' : (r.j.message || 'Failed.'); loadList(); openDetail(id); }); }
+    if (what === 'markpaid') { api('quotes/' + id + '/mark-paid', 'POST', { reference: $('#mp-ref').value, amount_dollars: $('#mp-amt').value.replace(/[$,\s]/g, '') }).then(function (r) { if (r.ok) { loadList(); openDetail(id); } else msg.textContent = r.j.message || 'Failed.'; }); return; }
     if (what === 'duplicate') { api('quotes/' + id + '/duplicate', 'POST').then(function (r) { if (r.ok) loadIntoForm(r.j.id); else msg.textContent = r.j.message || 'Failed.'; }); return; }
     if (what === 'revise') { api('quotes/' + id + '/revise', 'POST').then(function (r) { if (r.ok) loadIntoForm(r.j.id); else msg.textContent = r.j.message || 'Failed.'; }); }
   }
