@@ -164,3 +164,65 @@ export function ownerDepositEmail({ content: c, totals: t, id, payment, adminUrl
   ].filter((x) => x !== "").join("\n");
   return { subject: `DEPOSIT PAID ${id}: ${c.customer.name}, ${c.move.date}, ${money(payment.amount_cents)}`, text };
 }
+
+// Follow-up reminders. track A: quote sent, not accepted. track B: accepted, deposit not paid.
+export function followupEmail({ track, hours, content: c, totals: t, id, link, stopLink, viewed, expired, payEnabled, depositInstructions }) {
+  const fn = firstName(c.customer.name);
+  const date = formatDateLong(c.move.date);
+  const dateShort = formatDateShort(c.move.date);
+  const route = `${c.move.from.city} to ${c.move.to.city}`;
+  const total = money(t.type === "flat" ? t.total_cents : t.cap_total_cents);
+  const dep = money(t.deposit_cents);
+  const phones = Q.business.phones.join(" or ");
+  let subject, lead, body, cta;
+
+  if (track === "A") {
+    cta = "View and accept your quote";
+    if (hours === 24) {
+      subject = viewed ? "Any questions about your GTAH Movers quote?" : "Did you get your GTAH Movers quote?";
+      lead = viewed ? `Hi ${fn}, thanks for looking at your quote.` : `Hi ${fn}, we sent your quote yesterday and want to make sure it reached you.`;
+      body = `${route}, ${date}. ${t.type === "flat" ? "Flat price" : "Estimate, capped at"} ${total} including HST. If anything is unclear, or the date or details changed, reply to this email or call ${phones} and we will update it.`;
+    } else if (hours === 72) {
+      subject = `Your quote for ${dateShort} is open until ${formatDateShort(c.valid_until)}`;
+      lead = `Hi ${fn}, a quick reminder about your move quote.`;
+      body = `${route}, ${date}. The price is held until ${formatDateLong(c.valid_until)}. Accepting takes about a minute, and your date is held once the ${dep} deposit is received.`;
+    } else if (expired) {
+      subject = "Your GTAH Movers quote has expired. Want us to refresh it?";
+      lead = `Hi ${fn}, your quote for ${dateShort} has expired.`;
+      body = `If you still need movers, reply to this email or call ${phones} and we will refresh it with a new price check. If you have chosen another company, no problem, and thank you for considering us.`;
+      cta = null;
+    } else {
+      subject = "Last reminder about your GTAH Movers quote";
+      lead = `Hi ${fn}, this is our last reminder.`;
+      body = `Your quote for ${route} on ${date} is open until ${formatDateLong(c.valid_until)}. If you would like to go ahead, you can accept it online. If plans changed, just let us know.`;
+    }
+  } else {
+    const how = payEnabled ? "You can pay the deposit by card on your quote page." : (depositInstructions || "Reply to this email and we will send you payment details.");
+    cta = payEnabled ? "Open your quote and pay the deposit" : "Open your quote";
+    if (hours === 24) {
+      subject = `One step left to hold your ${dateShort} move`;
+      lead = `Hi ${fn}, thank you for accepting your quote.`;
+      body = `The last step is the ${dep} deposit. Your date and crew are held once it is received. ${how}`;
+    } else if (hours === 72) {
+      subject = "Your move date is not held yet";
+      lead = `Hi ${fn}, your quote for ${dateShort} is accepted, but the deposit has not arrived.`;
+      body = `We cannot hold the date and crew until the ${dep} deposit is received. ${how} The deposit is refundable until ${Q.deposit.refundableUntilHours} hours before your move.`;
+    } else {
+      subject = `Final reminder: deposit for your ${dateShort} move`;
+      lead = `Hi ${fn}, this is our final reminder about the deposit.`;
+      body = `We still need the ${dep} deposit to hold ${date} for ${route}. ${how} If your plans changed, please tell us so we can release the date.`;
+    }
+  }
+
+  const textParts = [lead, "", body, ""];
+  if (cta && link) textParts.push(link, "");
+  else if (!link) textParts.push("Your quote link is in our earlier email.", "");
+  textParts.push(`Questions? ${phones}`, "", Q.business.name);
+  if (stopLink) textParts.push("", `Do not want reminders? ${stopLink}`);
+  const html = shell(`<p style="font-size:18px;margin:0 0 12px"><b>${h(lead)}</b></p>
+<p style="margin:0 0 18px;line-height:1.55">${h(body)}</p>
+${cta && link ? `<p style="margin:0 0 6px">${btn(link, cta)}</p>` : ""}
+<p style="margin:18px 0 0;color:#56625B;font-size:14px">Questions? Reply to this email or call ${Q.business.phones.map(h).join(" or ")}.</p>
+${stopLink ? `<p style="margin:14px 0 0;color:#8A938E;font-size:12.5px">Do not want these reminders? <a href="${h(stopLink)}" style="color:#8A938E">Stop reminders for this quote</a>.</p>` : ""}`, lead);
+  return { subject, text: textParts.join("\n"), html };
+}

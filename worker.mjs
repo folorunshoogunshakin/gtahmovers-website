@@ -7,7 +7,7 @@
 import { handleEstimateWithRoutes, resolveRouteKm } from "./routes.mjs";
 import { handleLeadRequest, leadsToCsv } from "./lead-handler.mjs";
 import { makeNotifier } from "./notify.mjs";
-import { handleQuoteRoutes } from "./quote-routes.mjs";
+import { handleQuoteRoutes, runScheduledFollowups } from "./quote-routes.mjs";
 
 const json = (obj, status = 200, extra = {}) =>
   new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...extra } });
@@ -120,5 +120,10 @@ export default {
 
     if (url.pathname.startsWith("/api/")) return json({ status: "not_found" }, 404);
     return env.ASSETS.fetch(request);
+  },
+
+  // Hourly: quote and deposit reminders.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runScheduledFollowups(env));
   },
 };

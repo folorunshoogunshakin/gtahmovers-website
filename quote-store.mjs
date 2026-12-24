@@ -43,6 +43,13 @@ export function d1QuoteStore(db) {
       const { results } = await db.prepare("SELECT quote_id, at, detail FROM quote_events WHERE kind = 'deposit_paid' ORDER BY id").all();
       return results;
     },
+    async followupCandidates(today) {
+      const { results } = await db.prepare("SELECT * FROM quotes WHERE status IN ('sent','viewed','accepted') AND move_date >= ?1 ORDER BY created_at DESC LIMIT 300").bind(today).all();
+      return results;
+    },
+    async deleteEventByKey(quoteId, kind, key) {
+      await db.prepare("DELETE FROM quote_events WHERE quote_id = ?1 AND kind = ?2 AND instr(detail, ?3) > 0").bind(quoteId, kind, key).run();
+    },
     async events(quoteId) {
       const { results } = await db.prepare("SELECT at, kind, ip, detail FROM quote_events WHERE quote_id = ? ORDER BY id").bind(quoteId).all();
       return results;

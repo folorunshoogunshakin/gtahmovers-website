@@ -7,8 +7,10 @@ import {
   normalizeQuoteInput, normalizeDeclaration, declarationIsEmpty, declaredItemCount, canonicalJson, sha256Hex, computeTotals, effectiveStatus, torontoToday, addDays, endOfDayToronto, STATUS_LABEL,
 } from "./quote-logic.mjs";
 import { renderQuotePage, renderNoticePage } from "./quote-render.mjs";
-import { quoteSentEmail, acceptedCustomerEmail, ownerAcceptedEmail, ownerMessageEmail, ownerPackingEmail, depositReceiptEmail, ownerDepositEmail } from "./quote-mail.mjs";
+import { followupEmail, quoteSentEmail, acceptedCustomerEmail, ownerAcceptedEmail, ownerMessageEmail, ownerPackingEmail, depositReceiptEmail, ownerDepositEmail } from "./quote-mail.mjs";
 import { createDepositSession } from "./quote-pay.mjs";
+import { planFollowup, followupSummary, reminderState } from "./quote-followups.mjs";
+import { encryptToken, decryptToken } from "./quote-linkcrypt.mjs";
 import { buildQuotePdf, pdfToBase64 } from "./quote-pdf.mjs";
 import { buildBaseline } from "./quote-baseline.mjs";
 
@@ -24,7 +26,7 @@ function parse(row) {
   };
 }
 
-export function makeQuoteService({ store, mail, now = () => new Date(), rnd, baseUrl, depositInstructions = "", ownerEmail = Q.business.email, stripe = {} }) {
+export function makeQuoteService({ store, mail, now = () => new Date(), rnd, baseUrl, depositInstructions = "", ownerEmail = Q.business.email, stripe = {}, linkKey = "" }) {
   const payEnabled = !!stripe.secretKey;
   const adminUrl = `${baseUrl}/admin/quotes.html`;
 
@@ -106,6 +108,8 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     fields.email_status = res.ok ? "sent" : "failed:" + res.reason;
     await store.update(id, fields);
     await event(id, res.ok ? "sent" : "email_failed", ctx, row.status === "draft" ? "first send" : "resend with new link");
+    const sealed = await encryptToken(token, linkKey);
+    if (sealed) await event(id, "link_token", ctx, sealed);
     return ok({ status: "ok", id, link, emailed: !!res.ok, email_reason: res.ok ? null : res.reason });
   }
 
@@ -150,7 +154,7 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return ok({
       status: "ok", id, version: row.version, parent_id: row.parent_id, superseded_by: row.superseded_by, quote_status: status, status_label: STATUS_LABEL[status],
       content, totals, sent_at: row.sent_at, first_viewed_at: row.first_viewed_at, view_count: row.view_count, accepted_at: row.accepted_at,
-      accepted_name: row.accepted_name, email_status: row.email_status, declaration: await latestDeclaration(id), payment: await paymentFor(id), planned_items: content.inventory ? content.inventory.reduce((n, r) => n + r.items.reduce((m, i) => m + (typeof i === "string" ? 1 : i.qty || 1), 0), 0) : 0, events: await store.events(id),
+      accepted_name: row.accepted_name, email_status: row.email_status, declaration: await latestDeclaration(id), payment: await paymentFor(id), followups: followupSummary({ row, events: await store.events(id), now: now() }), planned_items: content.inventory ? content.inventory.reduce((n, r) => n + r.items.reduce((m, i) => m + (typeof i === "string" ? 1 : i.qty || 1), 0), 0) : 0, events: (await store.events(id)).filter((e) => e.kind !== "link_token"),
     });
   }
 
@@ -278,6 +282,97 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return ok({ status: "ok" });
   }
   const str = (v, n) => (typeof v === "string" ? v.trim().slice(0, n) : "");
+
+  // ---------- follow-up reminders ----------
+  async function linkFor(row, events) {
+    for (let i = events.length - 1; i >= 0; i--) {
+      if (events[i].kind !== "link_token") continue;
+      const token = await decryptToken(events[i].detail, linkKey);
+      if (token && (await hashToken(token)) === row.token_hash) return `${baseUrl}/quote-accept?id=${row.id}&token=${token}`;
+      return null; // newest sealed token does not match: the link was replaced
+    }
+    return null;
+  }
+
+  async function deliverFollowup(row, events, plan) {
+    const { content, totals } = parse(row);
+    const link = await linkFor(row, events);
+    const email = followupEmail({
+      track: plan.track, hours: plan.hours, content, totals, id: row.id, link, stopLink: link ? link + "&stop=1" : null,
+      viewed: plan.viewed, expired: plan.expired, payEnabled, depositInstructions,
+    });
+    return mail({ to: content.customer.email, bcc: ownerEmail, replyTo: ownerEmail, ...email });
+  }
+
+  async function claimAndSend(row, events, plan) {
+    const detail = JSON.stringify({ track: plan.track, anchor: plan.anchor, hours: plan.hours });
+    const fresh = await store.addEventOnce({ quote_id: row.id, at: iso(now()), kind: "followup_sent", detail }, `"anchor":"${plan.anchor}","hours":${plan.hours}`);
+    if (!fresh) return { sent: false, reason: "already_claimed" };
+    const r = await deliverFollowup(row, events, plan);
+    if (!r.ok) {
+      await store.deleteEventByKey(row.id, "followup_sent", `"anchor":"${plan.anchor}","hours":${plan.hours}`);
+      await event(row.id, "followup_failed", {}, `${plan.track}${plan.hours}h ${r.reason}`);
+      return { sent: false, reason: "email_" + r.reason };
+    }
+    for (const k of plan.skipKeys || []) {
+      await store.addEventOnce({ quote_id: row.id, at: iso(now()), kind: "followup_skipped", detail: JSON.stringify({ track: plan.track, anchor: plan.anchor, hours: k.hours }) }, `"anchor":"${plan.anchor}","hours":${k.hours}`);
+    }
+    return { sent: true };
+  }
+
+  // Called by the hourly schedule, and by the admin "check now" button (dry = report only).
+  async function runFollowups({ dry = false } = {}) {
+    const report = { checked: 0, sent: 0, would_send: 0, items: [] };
+    const rows = await store.followupCandidates(torontoToday(now()));
+    for (const row of rows) {
+      report.checked++;
+      const events = await store.events(row.id);
+      if (linkKey && !events.some((e) => e.kind === "link_token")) { report.items.push({ id: row.id, name: row.customer_name, action: "skip", reason: "sent_before_reminders_existed" }); continue; }
+      const plan = planFollowup({ row, events, now: now() });
+      if (plan.action === "drop") {
+        if (!dry) for (const k of plan.dropKeys) await store.addEventOnce({ quote_id: row.id, at: iso(now()), kind: "followup_skipped", detail: JSON.stringify({ track: plan.track, anchor: plan.anchor, hours: k.hours, why: "too_late" }) }, `"anchor":"${plan.anchor}","hours":${k.hours}`);
+        continue;
+      }
+      if (plan.action !== "send") { if (plan.reason !== "none_due" && plan.reason !== "not_applicable") report.items.push({ id: row.id, name: row.customer_name, action: "skip", reason: plan.reason }); continue; }
+      if (dry) { report.would_send++; report.items.push({ id: row.id, name: row.customer_name, action: "would_send", track: plan.track, hours: plan.hours }); continue; }
+      const r = await claimAndSend(row, events, plan);
+      if (r.sent) report.sent++;
+      report.items.push({ id: row.id, name: row.customer_name, action: r.sent ? "sent" : "failed", track: plan.track, hours: plan.hours, reason: r.reason });
+    }
+    return ok({ status: "ok", ...report });
+  }
+
+  // Admin pressed "Send next reminder now".
+  async function followupNow(id) {
+    const row = ID_RE.test(id || "") ? await store.get(id) : null;
+    if (!row) return bad("Unknown quote.", 404);
+    const events = await store.events(id);
+    const state = reminderState(events);
+    if (state === "stopped") return bad("The customer asked to stop reminders for this quote.", 409);
+    const plan = planFollowup({ row, events, now: now(), force: true });
+    if (plan.action !== "send") return bad(plan.reason === "all_sent" ? "All three reminders were already sent." : "No reminder applies to this quote right now.", 409);
+    const r = await claimAndSend(row, events, plan);
+    if (!r.sent) return bad("The reminder email did not go out (" + r.reason + ").", 502);
+    return ok({ status: "ok", track: plan.track, hours: plan.hours });
+  }
+
+  async function setFollowups(id, action, ctx = {}) {
+    const row = ID_RE.test(id || "") ? await store.get(id) : null;
+    if (!row) return bad("Unknown quote.", 404);
+    if (action !== "pause" && action !== "resume") return bad("Unknown action.", 400);
+    if (reminderState(await store.events(id)) === "stopped") return bad("The customer asked to stop reminders for this quote.", 409);
+    await event(id, action === "pause" ? "followups_paused" : "followups_resumed", ctx);
+    return ok({ status: "ok" });
+  }
+
+  // Customer clicked "stop reminders" in an email.
+  async function stopReminders({ id, token }, ctx = {}, nonce = "") {
+    const c = await checkToken(id, token, ctx);
+    if (c.tooMany) return { status: 429, html: renderNoticePage({ heading: "Too many attempts", body: "Please wait a little while and try again, or call us.", nonce }) };
+    if (c.invalid) return { status: 404, html: renderNoticePage({ heading: "We could not open this link", body: "Please check your latest email, or call us and we will help.", nonce }) };
+    if (reminderState(await store.events(c.row.id)) !== "stopped") await event(c.row.id, "followups_stopped", ctx);
+    return { status: 200, html: renderNoticePage({ heading: "Reminders stopped", body: `We will not send more reminders about this quote. Your quote is still available at your link, and you can reach us any time at ${Q.business.phones.join(" or ")}.`, nonce }) };
+  }
 
   async function viewPage({ id, token, paid }, ctx = {}, nonce = "") {
     const c = await checkToken(id, token, ctx);
@@ -422,5 +517,5 @@ export function makeQuoteService({ store, mail, now = () => new Date(), rnd, bas
     return ok({ status: "ok", id: newId }, 201);
   }
 
-  return { startPayment, stripeEvent, markPaid, payEnabled, saveDraft, previewHtml, send, withdraw, revise, getAdmin, list, leads, viewPage, accept, message, packing, pdf, adminPdf, baseline, duplicate };
+  return { runFollowups, followupNow, setFollowups, stopReminders, startPayment, stripeEvent, markPaid, payEnabled, saveDraft, previewHtml, send, withdraw, revise, getAdmin, list, leads, viewPage, accept, message, packing, pdf, adminPdf, baseline, duplicate };
 }

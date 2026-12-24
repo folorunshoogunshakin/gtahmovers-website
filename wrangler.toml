@@ -10,3 +10,6 @@ binding = "ASSETS"
 binding = "DB"
 database_name = "gtah-leads"
 database_id = "2f0d6af8-c7f7-4865-b79a-504aa8b4da40"
+
+[triggers]
+crons = ["7 * * * *"]

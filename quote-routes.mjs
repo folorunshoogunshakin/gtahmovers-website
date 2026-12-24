@@ -33,7 +33,10 @@ function pdfResponse(r) {
 }
 
 export function serviceFor(env, request) {
-  const origin = env.PUBLIC_BASE_URL || new URL(request.url).origin;
+  return serviceForOrigin(env, env.PUBLIC_BASE_URL || new URL(request.url).origin);
+}
+
+export function serviceForOrigin(env, origin) {
   return makeQuoteService({
     store: d1QuoteStore(env.DB),
     mail: makeQuoteMailer(env),
@@ -41,6 +44,7 @@ export function serviceFor(env, request) {
     depositInstructions: env.DEPOSIT_INSTRUCTIONS || "",
     ownerEmail: env.NOTIFY_TO || "buz@gtahmovers.ca",
     stripe: { secretKey: env.STRIPE_SECRET_KEY || "" },
+    linkKey: env.ADMIN_TOKEN || env.EXPORT_TOKEN || "",
   });
 }
 
@@ -59,6 +63,7 @@ export async function handleQuoteRoutes(request, env, url) {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     const nonce = nonceValue();
     const svc = serviceFor(env, request);
+    if (url.searchParams.get("stop") === "1") { const sr = await svc.stopReminders({ id: url.searchParams.get("id"), token: url.searchParams.get("token") }, ctx, nonce); return htmlResponse(sr.html, sr.status, nonce); }
     const r = await svc.viewPage({ id: url.searchParams.get("id"), token: url.searchParams.get("token"), paid: url.searchParams.get("paid") }, ctx, nonce);
     return htmlResponse(r.html, r.status, nonce);
   }
@@ -105,6 +110,15 @@ export async function handleQuoteRoutes(request, env, url) {
     const body = await readJson(request);
     r = await svc.markPaid(parts[1], body || {}, ctx);
   }
+  else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "followups") {
+    const body = await readJson(request);
+    r = await svc.setFollowups(parts[1], body && body.action, ctx);
+  }
+  else if (parts[0] === "quotes" && parts.length === 3 && m === "POST" && parts[2] === "followup-now") r = await svc.followupNow(parts[1]);
+  else if (parts[0] === "followups" && parts[1] === "run" && m === "POST") {
+    const body = await readJson(request);
+    r = await svc.runFollowups({ dry: !(body && body.dry === false) });
+  }
   else if (parts[0] === "baseline" && parts.length === 1 && m === "POST") {
     const body = await readJson(request);
     r = body ? svc.baseline(body) : { status: 400, json: { status: "error", message: "Bad request" } };
@@ -125,5 +139,17 @@ async function stripeWebhook(request, env) {
     return new Response(r.note || "ok", { status: r.status });
   } catch {
     return new Response("Error", { status: 500 }); // Stripe retries
+  }
+}
+
+// Hourly schedule (see wrangler.toml). Never throws: a failed run just tries again next hour.
+export async function runScheduledFollowups(env) {
+  if (env.FOLLOWUPS_OFF === "1") return { off: true };
+  try {
+    const svc = serviceForOrigin(env, (env.PUBLIC_BASE_URL || "https://gtahmovers.ca").replace(/\/$/, ""));
+    const r = await svc.runFollowups({ dry: false });
+    return r.json;
+  } catch (e) {
+    return { error: String(e && e.message).slice(0, 200) };
   }
 }
