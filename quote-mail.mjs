@@ -180,7 +180,7 @@ export function followupEmail({ track, hours, content: c, totals: t, id, link, s
     cta = "View and accept your quote";
     if (hours === 24) {
       subject = viewed ? "Any questions about your GTAH Movers quote?" : "Did you get your GTAH Movers quote?";
-      lead = viewed ? `Hi ${fn}, thanks for looking at your quote.` : `Hi ${fn}, we sent your quote yesterday and want to make sure it reached you.`;
+      lead = viewed ? `Hi ${fn}, thanks for looking at your quote.` : `Hi ${fn}, we sent you a moving quote and want to make sure it reached you.`;
       body = `${route}, ${date}. ${t.type === "flat" ? "Flat price" : "Estimate, capped at"} ${total} including HST. If anything is unclear, or the date or details changed, reply to this email or call ${phones} and we will update it.`;
     } else if (hours === 72) {
       subject = `Your quote for ${dateShort} is open until ${formatDateShort(c.valid_until)}`;
