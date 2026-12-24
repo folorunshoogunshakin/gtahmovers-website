@@ -17,6 +17,7 @@ export function formEncode(obj, prefix = "", out = []) {
 export async function createDepositSession({ secretKey, fetchFn = fetch, quoteId, amountCents, email, successUrl, cancelUrl, productName }) {
   const params = {
     mode: "payment",
+    payment_method_types: ["card"], // cards, Apple Pay and Google Pay; no buy-now-pay-later for a deposit
     client_reference_id: quoteId,
     customer_email: email || undefined,
     success_url: successUrl,

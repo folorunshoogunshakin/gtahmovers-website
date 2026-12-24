@@ -214,7 +214,7 @@ function sidePanel(v) {
     const pay = v.payment;
     let payBlock;
     if (pay) {
-      payBlock = `<div class="callout ok mt14"><b>Deposit received: ${money(pay.amount_cents)}</b>${h(formatDateTimeToronto(pay.paid_at))}. Your date and crew are held.</div>`;
+      payBlock = `<div class="callout ok mt14"><b>Deposit received: ${money(pay.amount_cents)}</b>${h(formatDateTimeToronto(pay.paid_at))} Your date and crew are held.</div>`;
     } else if (v.paidReturn === "1") {
       payBlock = `<div class="callout mt14 pending" data-pending><b>Thank you. We are confirming your payment.</b>This takes a few seconds. This page will update by itself.</div>`;
     } else {
