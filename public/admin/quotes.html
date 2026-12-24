@@ -220,7 +220,7 @@ input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-it
   function payBlock(q, id) {
     if (q.quote_status !== 'accepted') return '';
     var p = q.payment;
-    if (p) return '<div class="okmsg"><b>Deposit paid: ' + money(p.amount_cents) + '</b> by ' + (p.method === 'interac' ? 'Interac e-Transfer' : 'card (Stripe)') + ' on ' + esc(fmtT(p.paid_at)) + (p.reference ? ' · ref ' + esc(p.reference) : '') + (p.amount_ok === false ? ' · <b>amount differs from the quote deposit (' + money(p.deposit_cents) + '), check it</b>' : '') + '. The date is held.</div>';
+    if (p) return '<div class="okmsg"><b>Deposit paid: ' + money(p.amount_cents) + '</b> by ' + (p.method === 'interac' ? 'Interac e-Transfer' : 'card (Stripe)') + ' on ' + esc(fmtT(p.paid_at)) + (p.reference ? ' · ref ' + esc(p.reference) : '') + (p.amount_ok === false ? ' · <b>amount differs from the quote deposit (' + money(p.deposit_cents) + '), check it</b>' : '') + ' The date is held.</div>';
     return '<div class="card" style="padding:12px 14px;margin:10px 0"><b>Deposit not received yet (' + money(q.totals.deposit_cents) + ')</b><div class="small muted">Card payments record themselves. If they pay by Interac e-Transfer, record it here once it lands in your account.</div>' +
       '<div class="row" style="margin-top:8px"><input id="mp-ref" type="text" maxlength="80" placeholder="e-Transfer reference (optional)" style="max-width:260px"> <input id="mp-amt" type="text" inputmode="decimal" placeholder="Amount (default ' + (q.totals.deposit_cents / 100).toFixed(2) + ')" style="max-width:200px"> <button class="btn" data-act="markpaid" data-id="' + id + '">Record deposit received</button></div></div>';
   }
@@ -284,7 +284,7 @@ input[type=checkbox]{width:auto;margin-right:8px}label.chk{display:flex;align-it
       box.innerHTML = '<h2>' + esc(c.customer.name) + ' <span class="pill ' + esc(q.quote_status) + '">' + esc(q.status_label) + '</span></h2>' +
         '<div class="small muted">' + esc(id) + ' · version ' + q.version + ' · ' + esc(c.customer.email) + ' · ' + esc(c.customer.phone || '') + '</div>' +
         '<p><b>' + esc(c.move.from.city) + ' to ' + esc(c.move.to.city) + '</b> on ' + esc(c.move.date) + '<br>Total: <b>' + total + '</b> · Deposit: <b>' + money(t.deposit_cents) + '</b> (' + Math.round(t.deposit_pct * 100) + '%)</p>' +
-        (q.accepted_at ? '<div class="okmsg"><b>Accepted</b> by ' + esc(q.accepted_name) + ' on ' + esc(fmtT(q.accepted_at)) + '. Next: collect the deposit, hold the date, book truck and crew.</div>' : '') +
+        (q.accepted_at ? '<div class="okmsg"><b>Accepted</b> by ' + esc(q.accepted_name) + ' on ' + esc(fmtT(q.accepted_at)) + ' Next: collect the deposit, hold the date, book truck and crew.</div>' : '') +
         payBlock(q, id) + declBlock(q.declaration, q.planned_items) + baselineBlock(q) + '<div class="actions">' + btns + ' <button class="btn alt" data-act="pdf" data-id="' + id + '">Download PDF</button></div><div id="detail-msg" class="small" style="margin:8px 0"></div>' +
         '<h2 style="margin-top:16px">Activity</h2><table><tbody>' + (q.events || []).map(function (e) { return '<tr><td style="width:190px" class="small muted">' + esc(fmtT(e.at)) + '</td><td><b>' + esc(e.kind) + '</b> <span class="small muted">' + esc(e.detail || '') + '</span></td></tr>'; }).join('') + '</tbody></table>';
       box.scrollIntoView({ behavior: 'smooth' });
